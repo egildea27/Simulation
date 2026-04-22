@@ -1,0 +1,2789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Hood Park / BHCC — Agent Simulation</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/osmtogeojson@3.0.0-beta.5/osmtogeojson.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #111; color: #ccc;
+    font-family: 'Courier New', monospace;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 14px 8px;
+  }
+
+  #map {
+    width: 820px; height: 620px;
+    border: 1px solid #333;
+    position: relative; overflow: hidden;
+  }
+  /* Architectural graph-paper grid overlay on the map */
+  #map::after {
+    content: '';
+    position: absolute; inset: 0; pointer-events: none; z-index: 1;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  .controls-wrap {
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 8px;
+  }
+  .panel {
+    background: #0a0a0a; border-radius: 0; padding: 11px;
+    display: flex; flex-direction: column; gap: 7px;
+    border: 1px solid #333; min-width: 195px;
+  }
+  .section-title {
+    font-size: 0.65rem; font-weight: 700; color: #666;
+    border-bottom: 1px solid #222; padding-bottom: 3px;
+    text-transform: uppercase; letter-spacing: 0.15em;
+  }
+  .ctrl-row { display: flex; flex-direction: column; gap: 1px; }
+  .ctrl-row label { font-size: 0.70rem; color: #777; display: flex; justify-content: space-between; }
+  .ctrl-row label span { font-weight: 600; color: #ccc; font-size: 0.70rem; }
+  .ctrl-row input[type=range] { width: 100%; accent-color: #888; height: 14px; cursor: pointer; }
+  .ctrl-row select {
+    width: 100%; font-size: 0.70rem; padding: 3px 4px;
+    border: 1px solid #333; border-radius: 0;
+    background: #111; color: #aaa; cursor: pointer; margin-top: 2px;
+  }
+  .row-label { font-size: 0.70rem; color: #777; }
+
+  .btn-row { display: flex; gap: 6px; margin-top: 4px; }
+  .btn {
+    flex: 1; padding: 5px 8px; border: none; border-radius: 0; cursor: pointer;
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em;
+    font-family: inherit; text-transform: uppercase; transition: background 0.1s;
+  }
+  .btn-dark { background: #333; color: #fff; border: 1px solid #555; }
+  .btn-dark:hover { background: #555; }
+  .btn-mid  { background: #222; color: #aaa; border: 1px solid #444; }
+  .btn-mid:hover  { background: #444; color: #fff; }
+  .btn-sm   { padding: 3px 7px; font-size: 0.66rem; flex: none; }
+  .btn-toggle {
+    background: #1a1a1a; color: #ccc; font-size: 0.70rem; font-weight: 700;
+    padding: 6px 10px; border: 1px solid #444; border-radius: 0; cursor: pointer;
+    letter-spacing: 0.1em; font-family: inherit; text-transform: uppercase;
+    transition: background 0.1s, border-color 0.1s;
+  }
+  .btn-toggle.flood-active { background: #0e2d4a; border-color: #2a6090; color: #6ab0e0; }
+  @keyframes floodPulse {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+  .btn-toggle.flood-paused { animation: floodPulse 1s ease-in-out infinite; }
+
+  .toggle-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .tog { display: flex; align-items: center; gap: 5px; font-size: 0.68rem; color: #666; cursor: pointer; user-select: none; }
+  .swatch { width: 10px; height: 10px; border-radius: 0; border: 1px solid rgba(255,255,255,0.1); flex-shrink: 0; }
+  .tog input { accent-color: #888; }
+
+  .stats-box {
+    background: #0a0a0a; border: 1px solid #333; border-radius: 0; padding: 11px;
+    font-size: 0.70rem; color: #555; line-height: 1.85; min-width: 165px;
+  }
+  .sv { color: #ccc; font-weight: 700; }
+  .time-display { font-size: 1.4rem; font-weight: 700; text-align: center; color: #fff; letter-spacing: 0.1em; }
+  .time-phase { font-size: 0.60rem; color: #555; text-align: center; margin-bottom: 5px; letter-spacing: 0.15em; text-transform: uppercase; }
+  .status-line { font-size: 0.62rem; color: #444; margin-top: 4px; line-height: 1.4; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 5px 10px; margin-top: 6px; }
+  .leg-item { display: flex; align-items: center; gap: 4px; font-size: 0.63rem; color: #555; }
+  .leg-dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.15); flex-shrink: 0; }
+  .leg-rect { width: 12px; height: 5px; border-radius: 0; border: 1px solid rgba(255,255,255,0.15); flex-shrink: 0; }
+
+  .surge-wrap { display: none; }
+  .surge-wrap.visible { display: block; }
+
+  #bFull {
+    background: #000; color: #555; border: 1px solid #2a2a2a;
+    width: 100%; padding: 5px; font-family: inherit; font-size: 0.65rem;
+    font-weight: bold; text-transform: uppercase; letter-spacing: 0.06em;
+    cursor: pointer; margin-top: 6px;
+  }
+  #bFull:hover { border-color: #888; color: #ccc; }
+
+  #map.fs-mode {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    z-index: 9999 !important;
+    border: none !important;
+  }
+  #fsExit {
+    display: none; position: absolute; top: 10px; right: 10px; z-index: 10000;
+    background: rgba(0,0,0,0.75); color: #aaa; border: 1px solid #555;
+    padding: 5px 9px; font-family: 'Courier New', monospace; font-size: 0.65rem;
+    font-weight: bold; cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #map.fs-mode #fsExit { display: block; }
+
+  .maplibregl-ctrl-logo,
+  .maplibregl-ctrl-attrib { display: none !important; }
+</style>
+</head>
+<body>
+<div id="map"><button id="fsExit">✕ Exit</button></div>
+
+<div id="zonePanel" style="display:none;position:absolute;top:60px;right:200px;background:#0a0a0a;border:1px solid #444;padding:8px;z-index:900;font-size:11px;min-width:160px;color:#aaa;font-family:'Courier New',monospace;">
+  <div>Label: <input type="text" id="zoneLabel" placeholder="Zone name" style="width:100px;background:#111;border:1px solid #333;color:#ccc;padding:2px 4px;"></div>
+  <div style="margin-top:4px;display:flex;gap:4px;">
+    <button id="btnZoneApply" style="background:#222;border:1px solid #555;color:#ccc;padding:3px 8px;cursor:pointer;font-family:inherit;">Apply</button>
+    <button id="btnZoneCancel" style="background:#111;border:1px solid #333;color:#666;padding:3px 8px;cursor:pointer;font-family:inherit;">Cancel</button>
+  </div>
+</div>
+
+<div class="controls-wrap">
+
+  <!-- Panel 1: Simulation -->
+  <div class="panel" style="position:relative;">
+    <button id="btnHelp" style="position:absolute;top:8px;right:8px;background:none;border:1px solid #444;border-radius:0;width:18px;height:18px;font-size:11px;cursor:pointer;line-height:1;padding:0;color:#666;font-family:inherit;">?</button>
+    <div class="section-title">Simulation</div>
+    <div class="ctrl-row">
+      <div class="row-label">Season</div>
+      <select id="season">
+        <option value="fall" selected>Fall (full enrollment)</option>
+        <option value="winter">Winter (80% students)</option>
+        <option value="spring">Spring (90% students)</option>
+        <option value="summer">Summer (35% students)</option>
+      </select>
+    </div>
+    <div class="ctrl-row">
+      <label>Pedestrians <span id="pedVal">120</span></label>
+      <input type="range" id="pedCount" min="0" max="400" value="120">
+    </div>
+    <div class="ctrl-row">
+      <label>Cars <span id="carVal">40</span></label>
+      <input type="range" id="carCount" min="0" max="200" value="40">
+    </div>
+    <div class="ctrl-row">
+      <label>Attractor pull <span id="pullVal">60%</span></label>
+      <input type="range" id="pull" min="0" max="100" value="60">
+    </div>
+    <div class="ctrl-row">
+      <label>Dwell time <span id="dwellVal">90 s</span></label>
+      <input type="range" id="dwell" min="10" max="600" value="90">
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-dark" id="btnStart">&#9654; Start</button>
+      <button class="btn btn-mid"  id="btnReset">&#10227; Reset</button>
+    </div>
+    <button class="btn-toggle" id="btnMode">EVERYDAY</button>
+    <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+      <label style="font-size:10px;color:#555;font-family:inherit;text-transform:uppercase;letter-spacing:0.1em;">TIME</label>
+      <input type="range" id="timeScrub" min="0.25" max="20" step="0.25" value="1" style="width:90px;">
+      <span id="timeScrubLabel" style="font-size:10px;color:#888;min-width:32px;">1.0×</span>
+    </div>
+    <button id="bFull">⛶ Fullscreen</button>
+  </div>
+
+  <!-- Panel 2: Layers -->
+  <div class="panel" style="min-width:220px;">
+    <div class="section-title">Layers &amp; Basemap</div>
+    <div class="ctrl-row">
+      <div class="row-label">Basemap</div>
+      <select id="basemapSel">
+        <option value="carto-light" selected>CartoDB Light</option>
+        <option value="osm">OpenStreetMap</option>
+        <option value="carto-dark">CartoDB Dark</option>
+        <option value="satellite">Satellite</option>
+        <option value="none">None</option>
+      </select>
+    </div>
+    <div class="ctrl-row" style="margin-top:5px">
+      <div class="row-label">Topography</div>
+      <select id="terrainSel">
+        <option value="terrarium" selected>Terrarium DEM</option>
+        <option value="none">None</option>
+      </select>
+    </div>
+    <div class="ctrl-row" style="margin-top:6px;">
+      <div class="row-label" style="font-size:0.69rem">Impermeability TIFF</div>
+      <input type="file" id="impervTiff" accept=".tif,.tiff" style="font-size:0.68rem;width:100%;margin-top:2px;cursor:pointer;">
+    </div>
+    <div class="surge-wrap" id="surgeWrap">
+      <div class="ctrl-row" style="margin-top:5px">
+        <label>Precipitation <span id="precipVal">0 mm/hr</span></label>
+        <input type="range" id="precip" min="0" max="100" value="0">
+      </div>
+    </div>
+    <div class="toggle-grid" style="margin-top:6px;">
+      <label class="tog"><input type="checkbox" id="lRoad" checked><div class="swatch" style="background:rgba(80,55,25,0.7)"></div>Roads</label>
+      <label class="tog"><input type="checkbox" id="lBuildings" checked><div class="swatch" style="background:rgba(100,100,100,0.5)"></div>Path Dep.</label>
+      <label class="tog"><input type="checkbox" id="lWater" checked><div class="swatch" style="background:rgba(20,50,200,0.8)"></div>Flood</label>
+      <label class="tog"><input type="checkbox" id="lOutfalls" checked><div class="swatch" style="background:rgba(0,220,220,0.8)"></div>Outfalls</label>
+      <label class="tog"><input type="checkbox" id="lParking"><div class="swatch" style="background:rgba(140,100,200,0.6)"></div>Parking</label>
+      <label class="tog"><input type="checkbox" id="lBostonGIS" checked><div class="swatch" style="background:rgba(85,85,85,0.5)"></div>Buildings</label>
+      <label class="tog"><input type="checkbox" id="lGrid"><div class="swatch" style="background:rgba(0,0,0,0.2);border:1px solid #888"></div>Grid (4m)</label>
+    </div>
+    <div class="legend">
+      <div class="leg-item"><div class="leg-dot" style="background:rgba(255,220,0,0.95)"></div>Pedestrian</div>
+      <div class="leg-item"><div class="leg-rect" style="background:#000"></div>Car</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:4px;margin-top:3px;">
+      <div style="width:7px;height:7px;background:#000;border-radius:50%;flex-shrink:0;"></div>
+      <span style="font-size:9px;">Stormwater outfall</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:4px;margin-top:2px;">
+      <div style="width:7px;height:7px;background:rgba(20,55,210,0.55);flex-shrink:0;border-radius:1px;"></div>
+      <span style="font-size:9px;">Flood depth</span>
+    </div>
+  </div>
+
+  <!-- Zone panel -->
+  <div class="panel" style="min-width:170px;">
+    <div class="section-title">Attractor Zones</div>
+    <button id="btnDrawZone" style="font-size:10px;padding:3px 6px;background:#111;border:1px solid #444;color:#888;cursor:pointer;font-family:inherit;text-transform:uppercase;letter-spacing:0.05em;">Draw Zone</button>
+    <div id="zoneList" style="margin-top:4px;font-size:10px;max-height:120px;overflow-y:auto;border-top:1px solid #222;padding-top:4px;color:#666;"></div>
+    <button id="btnClearZones" style="font-size:10px;margin-top:2px;padding:3px 6px;background:#111;border:1px solid #444;color:#888;cursor:pointer;font-family:inherit;text-transform:uppercase;letter-spacing:0.05em;">Clear Zones</button>
+    <button id="btnExportZones" style="font-size:10px;margin-top:2px;padding:3px 6px;background:#111;border:1px solid #444;color:#888;cursor:pointer;font-family:inherit;text-transform:uppercase;letter-spacing:0.05em;">Export GeoJSON</button>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats-box">
+    Active peds:  <span class="sv" id="activePeds">0</span><br>
+    Active cars:  <span class="sv" id="activeCars">0</span><br>
+    Attractors:   <span class="sv" id="attractorCount">0</span><br>
+    Parking:      <span class="sv" id="parkingCount">0</span><br>
+    Outfalls:     <span class="sv" id="outfallCount">0</span><br>
+    Flood cells:  <span class="sv" id="floodCells">0</span><br>
+    Tick:         <span class="sv" id="tickDisp">0</span>
+    <div class="status-line" id="statusLine">Initialising...</div>
+
+  </div>
+
+</div>
+
+<script>
+'use strict';
+
+// =============================================================================
+// -- MODEL --------------------------------------------------------------------
+// =============================================================================
+
+// -- Grid constants -----------------------------------------------------------
+const W = 820, H = 620, CELL = 4;
+const COLS = Math.floor(W / CELL);   // 205
+const ROWS = Math.floor(H / CELL);   // 155
+const N = COLS * ROWS;
+
+// -- Simulation mode ----------------------------------------------------------
+let simMode = 'EVERYDAY';  // 'EVERYDAY' or 'FLOOD'
+
+// -- Agent state constants ----------------------------------------------------
+const STATE_ARRIVING  = 1;
+const STATE_DWELL     = 2;
+const STATE_DEPARTING = 3;
+
+// -- MapLibre GL JS -----------------------------------------------------------
+const map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    sources: {
+      'osm':         { type:'raster',
+                       tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+                       tileSize:256, attribution:'OpenStreetMap contributors', maxzoom:19 },
+      'carto-light': { type:'raster',
+                       tiles:['https://cartodb-basemaps-a.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png'],
+                       tileSize:256, attribution:'CARTO / OpenStreetMap', maxzoom:19 },
+      'carto-dark':  { type:'raster',
+                       tiles:['https://cartodb-basemaps-a.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png'],
+                       tileSize:256, attribution:'CARTO / OpenStreetMap', maxzoom:19 },
+      'terrarium':   { type:'raster-dem',
+                       tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+                       encoding:'terrarium', tileSize:256, maxzoom:15 },
+    },
+    layers: [
+      { id:'carto-light-layer', type:'raster', source:'carto-light',
+        layout:{ visibility:'visible' } },
+      { id:'osm-layer',         type:'raster', source:'osm',
+        layout:{ visibility:'none' } },
+      { id:'carto-dark-layer',  type:'raster', source:'carto-dark',
+        layout:{ visibility:'none' } },
+      { id:'hillshade',         type:'hillshade', source:'terrarium',
+        paint:{ 'hillshade-illumination-direction':315,
+                'hillshade-exaggeration':0.55,
+                'hillshade-shadow-color':'#222',
+                'hillshade-highlight-color':'#fff' },
+        layout:{ visibility:'visible' } },
+    ],
+  },
+  center: [-71.0695, 42.3793],
+  zoom: 16.2,
+  pitch: 0,
+  bearing: 0,
+  attributionControl: false,
+});
+let darkMode = false;
+
+function setBasemap(key) {
+  if (key === 'satellite') {
+    const newStyle = {
+      version: 8,
+      sources: { esri: { type:'raster', tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize:256, attribution:'© Esri' }},
+      layers:[{ id:'esri-sat', type:'raster', source:'esri' }]
+    };
+    map.setStyle(newStyle);
+    map.once('styledata', () => {
+      renderOSMRoadLayer();
+      if (osmBuildingsGeoJSON) renderBuildingLayer(osmBuildingsGeoJSON);
+      renderParkingLayer();
+    });
+    darkMode = false;
+    return;
+  }
+  const ids = { 'osm':'osm-layer', 'carto-light':'carto-light-layer', 'carto-dark':'carto-dark-layer' };
+  Object.entries(ids).forEach(([k, id]) => {
+    try { map.setLayoutProperty(id, 'visibility', k === key ? 'visible' : 'none'); } catch(e) {}
+  });
+  darkMode = (key === 'carto-dark');
+}
+function setTerrain(key) {
+  map.setLayoutProperty('hillshade', 'visibility', key !== 'none' ? 'visible' : 'none');
+}
+
+// -- Canvas overlay -----------------------------------------------------------
+const canvas = document.createElement('canvas');
+canvas.width = W; canvas.height = H;
+canvas.style.cssText = 'position:absolute;top:0;left:0;pointer-events:none;z-index:650;';
+document.getElementById('map').appendChild(canvas);
+const ctx = canvas.getContext('2d');
+
+// -- Heatmap accumulation canvas (path dependence) --
+const heatCanvas = document.createElement('canvas');
+heatCanvas.width = W; heatCanvas.height = H;
+const heatCtx = heatCanvas.getContext('2d');
+
+// WebGL flood overlay (Phase 2)
+const glCanvas = document.createElement('canvas');
+glCanvas.width = W; glCanvas.height = H;
+glCanvas.style.cssText = 'position:absolute;top:0;left:0;pointer-events:none;z-index:649;';
+document.getElementById('map').appendChild(glCanvas);
+const gl = glCanvas.getContext('webgl') || glCanvas.getContext('experimental-webgl');
+
+let glReady = false;
+let glProgram, glTexture, glPosBuffer;
+
+if (gl) {
+  const vsrc = `
+    attribute vec2 a_pos;
+    varying vec2 v_uv;
+    void main() {
+      v_uv = a_pos * 0.5 + 0.5;
+      gl_Position = vec4(a_pos, 0.0, 1.0);
+    }`;
+  const fsrc = `
+    precision mediump float;
+    uniform sampler2D u_water;
+    varying vec2 v_uv;
+    void main() {
+      float n = clamp(texture2D(u_water, v_uv).r, 0.0, 1.0);
+      if (n < 0.005) { gl_FragColor = vec4(0.0); return; }
+      gl_FragColor = vec4(
+        mix(0.08, 0.02, n),
+        mix(0.22, 0.08, n),
+        mix(0.82, 0.95, n),
+        mix(0.0, 0.55, n)
+      );
+    }`;
+
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s); return s;
+  }
+  glProgram = gl.createProgram();
+  gl.attachShader(glProgram, compileShader(gl.VERTEX_SHADER, vsrc));
+  gl.attachShader(glProgram, compileShader(gl.FRAGMENT_SHADER, fsrc));
+  gl.linkProgram(glProgram);
+
+  glPosBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, glPosBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+
+  glTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  glReady = true;
+}
+
+// Reusable Uint8 buffer for texture upload (COLS × ROWS, single channel)
+const glWaterPixels = new Uint8Array(COLS * ROWS);
+
+// -- Coordinate conversion ----------------------------------------------------
+function latLonToPixel(lat, lon) {
+  const pt = map.project([lon, lat]);
+  return { px: pt.x, py: pt.y };
+}
+function latLonToCell(lat, lon) {
+  const { px, py } = latLonToPixel(lat, lon);
+  return { cx: Math.round(px / CELL), cy: Math.round(py / CELL) };
+}
+function pixelToLatLon(px, py) {
+  const ll = map.unproject([px, py]);
+  return { lat: ll.lat, lon: ll.lng };
+}
+
+// -- Entry / Exit gates -------------------------------------------------------
+const ENTRY_GATES_GEO = [
+  { name:'Sullivan Sq Station',   lat:42.3836, lon:-71.0764, weight:0.45, car:true,  ped:true  },
+  { name:'Comm College Station (Orange)', lat:42.3734, lon:-71.0697, weight:0.35, car:false, ped:true  },
+  { name:'Rutherford Ave / I-93', lat:42.3800, lon:-71.0760, weight:0.20, car:true,  ped:false },
+];
+let entryGateNodes = [];   // [{id, weight, name, car, ped}] snapped after graph build
+
+// -- DSM building height lookup -----------------------------------------------
+const BUILDING_HEIGHT_EST = {
+  university:12, college:12, school:8, commercial:8, retail:6, office:10,
+  industrial:9, warehouse:9, apartments:14, residential:7, house:5,
+  garage:4, garages:4, parking:4, yes:6,
+};
+
+// -- Field arrays -------------------------------------------------------------
+let fTopo        = new Float32Array(N);
+let fTopo_meters = new Float32Array(N);
+const fImperv    = new Float32Array(N);  // 0=impermeable, 1=fully permeable
+fImperv.fill(0.80);
+let waterDepth   = new Float32Array(N);
+let floodMask    = new Uint8Array(N);
+// Preallocated flood simulation buffer (Phase 1 CPU opt)
+const delta      = new Float32Array(N);
+const outfallGradX = new Float32Array(N);
+const outfallGradY = new Float32Array(N);
+// (flood particles removed)
+// BFS distance to nearest outfall, in cell units (built by buildOutfallDist)
+let outfallDist  = new Float32Array(N).fill(9999);
+
+// -- Attractor zone state (Task 4) -------------------------------------------
+const originalAttractorWeights = [];
+let zoneWeightGrid = new Float32Array(N).fill(1.0);
+const attractorZones = [];
+let drawModeActive = false;
+let drawPixels = [];
+let drawLatLon = [];
+let pendingPoly = null;
+
+// -- Data state ---------------------------------------------------------------
+let terrariumLoaded = false;
+let osmRoadsGeoJSON = null;
+let osmBuildingsGeoJSON = null;
+let osmRoadsLoaded  = false;
+let roadGraph = null;    // { nodes, adj, edgeVehicle }
+let osmParkingGeoJSON = null;
+let parkingNodeIds = [];
+
+// -- Terrarium tile cache (persists across pan/zoom rebuilds) -----------------
+const terrariumTileCache = {};  // key: "tx,ty" → Uint8ClampedArray
+
+// -- Building attractors ------------------------------------------------------
+let attractors = [];     // [{nodeId, lat, lon, px, py, weight, name, type}]
+
+// -- Parking spots (Task 4) ---------------------------------------------------
+let parkingNodes = [];   // [{nodeId, lat, lon, px, py}] snapped to road graph
+let parkingGeoJSON = null;
+
+// -- Stormwater outfalls ------------------------------------------------------
+let outfalls = [];       // [{px, py, lat, lon, cellIdx}] in pixel coords
+let outfallCells = [];   // flat cell indices with outfall present
+
+// -- Agents -------------------------------------------------------------------
+let pedestrians = [];
+let cars = [];
+const TRAIL_LEN = 14;
+
+let running = false, tick = 0, simMinutes = 7 * 60;
+let simSpeed = 1.0;
+let initialLoadComplete = false;
+
+// -- Noise utilities ----------------------------------------------------------
+function hash(x, y) {
+  let h = x * 374761393 + y * 668265263;
+  h = (h ^ (h >> 13)) * 1274126177;
+  return (h ^ (h >> 16)) & 0x7fffffff;
+}
+function noise2d(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x-ix, fy = y-iy;
+  const sx = fx*fx*(3-2*fx), sy = fy*fy*(3-2*fy);
+  const n00 = hash(ix,iy)/0x7fffffff, n10 = hash(ix+1,iy)/0x7fffffff;
+  const n01 = hash(ix,iy+1)/0x7fffffff, n11 = hash(ix+1,iy+1)/0x7fffffff;
+  return (n00*(1-sx)+n10*sx)*(1-sy)+(n01*(1-sx)+n11*sx)*sy;
+}
+function fbm(x, y, oct) {
+  let v=0, a=0.5, f=1;
+  for (let i=0; i<oct; i++) { v+=a*noise2d(x*f,y*f); a*=0.5; f*=2; }
+  return v;
+}
+
+// -- Build procedural topo (overridden by Terrarium/3DEP) ---------------------
+function buildStaticFields() {
+  fImperv.fill(0.80);
+  for (let r=0; r<ROWS; r++) {
+    for (let c=0; c<COLS; c++) {
+      const idx = r*COLS+c;
+      const nx = c/COLS, ny = r/ROWS;
+      fTopo[idx] = Math.max(0, Math.min(1, fbm(nx*5, ny*5, 3)*0.6 + 0.2));
+      fTopo_meters[idx] = fTopo[idx] * 20;
+    }
+  }
+}
+
+// -- Tile math ----------------------------------------------------------------
+function lonToTileX(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
+function latToTileY(lat, z) {
+  const r = lat * Math.PI / 180;
+  return (1 - Math.log(Math.tan(r) + 1/Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z);
+}
+function decodeTerrarium(r, g, b) { return (r * 256 + g + b / 256) - 32768; }
+
+// -- Terrarium elevation loading ----------------------------------------------
+const TERR_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
+const TERR_Z   = 15;
+
+async function loadTerrariumElevation() {
+  updateStatus('Elevation: loading Terrarium z=15...');
+  const b = map.getBounds();
+  const z = TERR_Z;
+  const xMinF = lonToTileX(b.getWest(), z);
+  const xMaxF = lonToTileX(b.getEast(), z);
+  const yMinF = latToTileY(b.getNorth(), z);
+  const yMaxF = latToTileY(b.getSouth(), z);
+  const txMin = Math.floor(xMinF), txMax = Math.floor(xMaxF);
+  const tyMin = Math.floor(yMinF), tyMax = Math.floor(yMaxF);
+
+  const tileCanvas = document.createElement('canvas');
+  tileCanvas.width = tileCanvas.height = 256;
+  const tilectx = tileCanvas.getContext('2d');
+
+  for (let tx = txMin; tx <= txMax; tx++) {
+    for (let ty = tyMin; ty <= tyMax; ty++) {
+      const key = `${tx},${ty}`;
+      if (key in terrariumTileCache) continue; // already cached
+      try {
+        const img = await new Promise((res, rej) => {
+          const im = new Image();
+          im.crossOrigin = 'anonymous';
+          im.onload = () => res(im);
+          im.onerror = rej;
+          im.src = `${TERR_URL}/${z}/${tx}/${ty}.png`;
+        });
+        tilectx.drawImage(img, 0, 0, 256, 256);
+        terrariumTileCache[key] = new Uint8ClampedArray(tilectx.getImageData(0,0,256,256).data);
+      } catch(e) { console.warn('Terrarium tile failed:', tx, ty); }
+    }
+  }
+
+  _projectTerrariumCache();
+  terrariumLoaded = true;
+  updateStatus();
+}
+
+// Re-project cached Terrarium tiles to the current viewport
+function rebuildTerrariumFromCache() {
+  if (Object.keys(terrariumTileCache).length === 0) return;
+  _projectTerrariumCache();
+}
+
+function _projectTerrariumCache() {
+  const z = TERR_Z;
+  let minE = Infinity, maxE = -Infinity;
+  const rawElev = new Float32Array(N);
+
+  for (let r=0; r<ROWS; r++) {
+    for (let c=0; c<COLS; c++) {
+      const idx = r*COLS+c;
+      const {lat,lon} = pixelToLatLon(c*CELL+CELL/2, r*CELL+CELL/2);
+      const xf = lonToTileX(lon, z);
+      const yf = latToTileY(lat, z);
+      const tx = Math.floor(xf), ty = Math.floor(yf);
+      const key = `${tx},${ty}`;
+      if (!(key in terrariumTileCache)) { rawElev[idx]=0; continue; }
+      const px2 = Math.max(0, Math.min(255, Math.floor((xf - tx) * 256)));
+      const py2 = Math.max(0, Math.min(255, Math.floor((yf - ty) * 256)));
+      const i4 = (py2 * 256 + px2) * 4;
+      const data = terrariumTileCache[key];
+      rawElev[idx] = decodeTerrarium(data[i4], data[i4+1], data[i4+2]);
+      if (isFinite(rawElev[idx])) {
+        minE = Math.min(minE, rawElev[idx]);
+        maxE = Math.max(maxE, rawElev[idx]);
+      }
+    }
+  }
+
+  if (!isFinite(minE) || minE >= maxE) { minE = 0; maxE = 20; }
+
+  for (let i=0; i<N; i++) {
+    fTopo_meters[i] = Math.max(0, rawElev[i]);
+    fTopo[i] = Math.max(0, Math.min(1, (rawElev[i]-minE)/(maxE-minE)));
+  }
+}
+
+// -- DSM: add building heights to fTopo_meters[] ------------------------------
+function applyBuildingHeightsToDSM() {
+  if (!osmBuildingsGeoJSON || !terrariumLoaded) return;
+  for (const f of osmBuildingsGeoJSON.features) {
+    if (!f.geometry) continue;
+    const props = f.properties || {};
+    const bType = (props.building || '').toLowerCase();
+    if (bType === 'no') continue;
+
+    // Look up estimated height from BUILDING_HEIGHT_EST
+    let addH = BUILDING_HEIGHT_EST[bType] ?? BUILDING_HEIGHT_EST['yes'];
+
+    // Override with explicit OSM height/levels tags if present
+    if (props['building:levels']) {
+      const lvl = parseFloat(props['building:levels']);
+      if (isFinite(lvl)) addH = lvl * 3.5;
+    }
+    if (props.height) {
+      const h = parseFloat(props.height);
+      if (isFinite(h)) addH = h;
+    }
+
+    const rasterize = (coords) => {
+      if (!coords || coords.length < 3) return;
+      // Bounding-box pre-rejection
+      let minLon=Infinity, maxLon=-Infinity, minLat=Infinity, maxLat=-Infinity;
+      for (const [lon,lat] of coords) {
+        minLon=Math.min(minLon,lon); maxLon=Math.max(maxLon,lon);
+        minLat=Math.min(minLat,lat); maxLat=Math.max(maxLat,lat);
+      }
+      const tl = latLonToCell(maxLat, minLon);
+      const br = latLonToCell(minLat, maxLon);
+      for (let cr=Math.max(0,tl.cy); cr<=Math.min(ROWS-1,br.cy); cr++) {
+        for (let cc=Math.max(0,tl.cx); cc<=Math.min(COLS-1,br.cx); cc++) {
+          const idx = cr*COLS+cc;
+          if (fTopo_meters[idx] <= 0) continue; // only modify cells with ground data
+          const {lat,lon} = pixelToLatLon(cc*CELL+CELL/2, cr*CELL+CELL/2);
+          if (pointInPolyLonLat(lon, lat, coords)) {
+            fTopo_meters[idx] += addH;
+          }
+        }
+      }
+    };
+
+    const t = f.geometry.type;
+    if (t === 'Polygon') f.geometry.coordinates.forEach(r => rasterize(r));
+    if (t === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(r => rasterize(r)));
+  }
+}
+
+// Keep alias so existing scheduleRebuild call still works
+function applyBuildingHeights() { applyBuildingHeightsToDSM(); }
+
+function pointInPolyLonLat(px, py, ring) {
+  let inside = false;
+  for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
+    const [xi,yi] = ring[i], [xj,yj] = ring[j];
+    if (((yi>py)!==(yj>py))&&(px<(xj-xi)*(py-yi)/(yj-yi)+xi)) inside=!inside;
+  }
+  return inside;
+}
+
+// -- Attractor zone helpers (Task 4) ------------------------------------------
+function pointInPolygon(lat, lon, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    if ((yi > lon) !== (yj > lon) && lat < (xj - xi) * (lon - yi) / (yj - yi) + xi)
+      inside = !inside;
+  }
+  return inside;
+}
+
+function latLonToCellZone(lat, lon) {
+  const pt = map.project([lon, lat]);
+  const col = Math.floor(pt.x / CELL);
+  const row = Math.floor(pt.y / CELL);
+  return [Math.max(0, Math.min(COLS-1, col)), Math.max(0, Math.min(ROWS-1, row))];
+}
+
+function getPolygonBounds(poly) {
+  let minLat=Infinity,maxLat=-Infinity,minLon=Infinity,maxLon=-Infinity;
+  poly.forEach(([la,lo]) => { minLat=Math.min(minLat,la); maxLat=Math.max(maxLat,la); minLon=Math.min(minLon,lo); maxLon=Math.max(maxLon,lo); });
+  return { minLat, maxLat, minLon, maxLon };
+}
+
+function effectiveWeight(a) {
+  const [col, row] = latLonToCellZone(a.lat, a.lon);
+  return a.weight * zoneWeightGrid[row * COLS + col];
+}
+
+function applyZoneWeights(poly, multiplier) {
+  // Apply to both building and road attractors so zones persist across time-of-day switches
+  [attractors, roadAttractors].forEach(set => set.forEach(a => {
+    if (pointInPolygon(a.lat, a.lon, poly)) a.weight *= multiplier;
+  }));
+  const bounds = getPolygonBounds(poly);
+  const [c0, r0] = latLonToCellZone(bounds.maxLat, bounds.minLon);
+  const [c1, r1] = latLonToCellZone(bounds.minLat, bounds.maxLon);
+  for (let r = Math.min(r0,r1); r <= Math.max(r0,r1); r++) {
+    for (let c = Math.min(c0,c1); c <= Math.max(c0,c1); c++) {
+      if (c < 0 || c >= COLS || r < 0 || r >= ROWS) continue;
+      const cellLat = map.unproject([c * CELL + CELL/2, r * CELL + CELL/2]);
+      if (pointInPolygon(cellLat.lat, cellLat.lng, poly))
+        zoneWeightGrid[r * COLS + c] *= multiplier;
+    }
+  }
+}
+
+// Remove all synthetic (type:'zone') attractors from attractors[] + roadAttractors[]
+// and keep originalAttractorWeights in sync. Call before clearing attractorZones.
+function clearZoneSynthetics() {
+  for (let i = attractors.length - 1; i >= 0; i--) {
+    if (attractors[i].type === 'zone') {
+      attractors.splice(i, 1);
+      originalAttractorWeights.splice(i, 1);
+    }
+  }
+  for (let i = roadAttractors.length - 1; i >= 0; i--) {
+    if (roadAttractors[i].type === 'zone') roadAttractors.splice(i, 1);
+  }
+}
+
+// After buildRoadAttractors() wipes roadAttractors, re-add synthetic copies
+// for any zones that injected them, so rush-hour routing works too.
+function reinjectZoneSynthetics() {
+  for (let i = roadAttractors.length - 1; i >= 0; i--) {
+    if (roadAttractors[i].type === 'zone') roadAttractors.splice(i, 1);
+  }
+  attractorZones.forEach(zz => {
+    if (zz.synth) roadAttractors.push(Object.assign({}, zz.synth, { weight: 1.0 }));
+  });
+}
+
+// -- Impermeability grid from OSM layers --------------------------------------
+function buildImpervGrid() {
+  // 1. Reset to 0.80 (permeable baseline)
+  fImperv.fill(0.80);
+
+  // 2. Buildings → 0.02
+  if (osmBuildingsGeoJSON) {
+    for (const f of osmBuildingsGeoJSON.features) {
+      if (!f.geometry) continue;
+      const bType = (f.properties||{}).building || '';
+      if (bType === 'no') continue;
+      const rasterize = (coords) => {
+        if (!coords || coords.length < 3) return;
+        let minLon=Infinity, maxLon=-Infinity, minLat=Infinity, maxLat=-Infinity;
+        for (const [lon,lat] of coords) {
+          minLon=Math.min(minLon,lon); maxLon=Math.max(maxLon,lon);
+          minLat=Math.min(minLat,lat); maxLat=Math.max(maxLat,lat);
+        }
+        const tl = latLonToCell(maxLat, minLon);
+        const br = latLonToCell(minLat, maxLon);
+        for (let cr=Math.max(0,tl.cy); cr<=Math.min(ROWS-1,br.cy); cr++) {
+          for (let cc=Math.max(0,tl.cx); cc<=Math.min(COLS-1,br.cx); cc++) {
+            const {lat,lon} = pixelToLatLon(cc*CELL+CELL/2, cr*CELL+CELL/2);
+            if (pointInPolyLonLat(lon, lat, coords)) {
+              fImperv[cr*COLS+cc] = 0.02;
+            }
+          }
+        }
+      };
+      const t = f.geometry.type;
+      if (t === 'Polygon') f.geometry.coordinates.forEach(r => rasterize(r));
+      if (t === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(r => rasterize(r)));
+    }
+  }
+
+  // 3. Parking polygons → 0.10
+  const parkingSource = osmParkingGeoJSON || parkingGeoJSON;
+  if (parkingSource) {
+    for (const f of parkingSource.features) {
+      if (!f.geometry) continue;
+      const rasterize = (coords) => {
+        if (!coords || coords.length < 3) return;
+        let minLon=Infinity, maxLon=-Infinity, minLat=Infinity, maxLat=-Infinity;
+        for (const [lon,lat] of coords) {
+          minLon=Math.min(minLon,lon); maxLon=Math.max(maxLon,lon);
+          minLat=Math.min(minLat,lat); maxLat=Math.max(maxLat,lat);
+        }
+        const tl = latLonToCell(maxLat, minLon);
+        const br = latLonToCell(minLat, maxLon);
+        for (let cr=Math.max(0,tl.cy); cr<=Math.min(ROWS-1,br.cy); cr++) {
+          for (let cc=Math.max(0,tl.cx); cc<=Math.min(COLS-1,br.cx); cc++) {
+            const {lat,lon} = pixelToLatLon(cc*CELL+CELL/2, cr*CELL+CELL/2);
+            if (pointInPolyLonLat(lon, lat, coords)) {
+              fImperv[cr*COLS+cc] = 0.10;
+            }
+          }
+        }
+      };
+      const t = f.geometry.type;
+      if (t === 'Polygon') f.geometry.coordinates.forEach(r => rasterize(r));
+      if (t === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(r => rasterize(r)));
+    }
+  }
+
+  // 4. Roads: rasterize 2-cell-wide strip along each edge → 0.12
+  if (osmRoadsGeoJSON) {
+    for (const f of osmRoadsGeoJSON.features) {
+      if (!f.geometry) continue;
+      const hw = (f.properties||{}).highway || '';
+      if (!hw) continue;
+      const rasterizeLine = (coords) => {
+        for (let i=1; i<coords.length; i++) {
+          const [lon0,lat0] = coords[i-1], [lon1,lat1] = coords[i];
+          const p0 = latLonToPixel(lat0, lon0), p1 = latLonToPixel(lat1, lon1);
+          const steps = Math.ceil(Math.hypot(p1.px-p0.px, p1.py-p0.py) / CELL);
+          for (let s=0; s<=steps; s++) {
+            const tt = s / Math.max(1, steps);
+            const px = p0.px + (p1.px-p0.px)*tt, py = p0.py + (p1.py-p0.py)*tt;
+            const cc0 = Math.floor(px/CELL), rr0 = Math.floor(py/CELL);
+            // 2-cell-wide strip: ±1 cell in each direction
+            for (let dr=-1; dr<=1; dr++) {
+              for (let dc=-1; dc<=1; dc++) {
+                const cc = Math.max(0, Math.min(COLS-1, cc0+dc));
+                const rr = Math.max(0, Math.min(ROWS-1, rr0+dr));
+                const idx = rr*COLS+cc;
+                if (fImperv[idx] > 0.12) fImperv[idx] = 0.12;
+              }
+            }
+          }
+        }
+      };
+      const g = f.geometry;
+      if (g.type === 'LineString') rasterizeLine(g.coordinates);
+      else if (g.type === 'MultiLineString') g.coordinates.forEach(c => rasterizeLine(c));
+    }
+  }
+}
+
+// Keep alias so existing scheduleRebuild call still works
+function buildImpervFromOSM() { buildImpervGrid(); }
+
+// ── FLOOD MODEL — Eulerian grid + Lagrangian particles ──────────────────────
+// Eulerian: downslope volume conservation. Each wet cell spills to its lowest
+// surface-height neighbor. No tuning constants — works on any terrain.
+// Lagrangian: particle pool for visual flow character.
+
+function stepFlood() {
+  const precipMmHr = +document.getElementById('precip').value;        // 0–100
+
+  // 1. Precipitation — impervious surfaces accumulate more runoff
+  if (precipMmHr > 0) {
+    const baseAdd = precipMmHr * 0.00012;   // mm/hr → m/tick
+    for (let i = 0; i < N; i++) {
+      // impermeable surfaces (fImperv ~0.02) accumulate nearly all rain;
+      // permeable surfaces (fImperv ~0.80) absorb most on arrival
+      const runoffFraction = 1.0 - fImperv[i] * 0.85;
+      waterDepth[i] += baseAdd * runoffFraction;
+    }
+  }
+
+  // 3. Downslope flow — each cell spills to steepest downhill neighbor
+  delta.fill(0);
+  for (let r = 1; r < ROWS - 1; r++) {
+    for (let c = 1; c < COLS - 1; c++) {
+      const i   = r * COLS + c;
+      const w   = waterDepth[i];
+      if (w < 0.001) continue;
+
+      const surf = w + fTopo_meters[i];
+      let bestNi = -1, bestDrop = 0, d = 0;
+
+      d = surf - (waterDepth[i - COLS] + fTopo_meters[i - COLS]); if (d > bestDrop) { bestDrop = d; bestNi = i - COLS; }
+      d = surf - (waterDepth[i + COLS] + fTopo_meters[i + COLS]); if (d > bestDrop) { bestDrop = d; bestNi = i + COLS; }
+      d = surf - (waterDepth[i - 1]    + fTopo_meters[i - 1]);    if (d > bestDrop) { bestDrop = d; bestNi = i - 1;    }
+      d = surf - (waterDepth[i + 1]    + fTopo_meters[i + 1]);    if (d > bestDrop) { bestDrop = d; bestNi = i + 1;    }
+
+      if (bestNi >= 0) {
+        // Transfer half the head difference, capped at 40 % of volume
+        const transfer = Math.min(w * 0.40, bestDrop * 0.50);
+        delta[i]      -= transfer;
+        delta[bestNi] += transfer;
+      }
+    }
+  }
+
+  // 4. Apply deltas
+  for (let i = 0; i < N; i++) {
+    waterDepth[i] = Math.max(0, waterDepth[i] + delta[i]);
+  }
+
+  // 4b. Outfall attraction drain — gradient pull toward drains within 30 cells (~120m)
+  for (let i = 0; i < N; i++) {
+    if (waterDepth[i] <= 0) continue;
+    const dist = outfallDist[i];
+    if (dist < 30) {
+      const pull = 0.008 / (dist + 1);
+      waterDepth[i] = Math.max(0, waterDepth[i] - pull);
+    }
+  }
+
+  // 5. Infiltration — permeable surfaces drain slowly; roads/buildings keep water
+  for (let i = 0; i < N; i++) {
+    if (waterDepth[i] <= 0) continue;
+    // fImperv 0.80=grass(drains), 0.02=road/building(stays wet)
+    waterDepth[i] = Math.max(0, waterDepth[i] - fImperv[i] * 0.00025);
+  }
+
+  // 6. Outfall fast-drain (stormwater infrastructure)
+  for (const i of outfallCells) {
+    if (i >= 0 && i < N) waterDepth[i] = Math.max(0, waterDepth[i] - 0.04);
+  }
+
+  // 7. Flood mask for agent pathfinding
+  floodMask.fill(0);
+  for (let i = 0; i < N; i++) {
+    if (waterDepth[i] > 0.01) floodMask[i] = 1;
+  }
+
+}
+
+
+// -- OSM via Overpass ---------------------------------------------------------
+const OVERPASS_URL = 'https://overpass.kumi.systems/api/interpreter';
+
+const VEHICLE_HIGHWAY_TYPES = new Set([
+  'motorway','motorway_link','trunk','trunk_link',
+  'primary','primary_link','secondary','secondary_link',
+  'tertiary','tertiary_link','residential','service',
+]);
+const ALL_HIGHWAY_TYPES = new Set([
+  ...VEHICLE_HIGHWAY_TYPES,
+  'footway','path','sidewalk','steps','pedestrian','cycleway','living_street',
+]);
+
+async function loadOSMRoads() {
+  updateStatus('Roads: querying Overpass...');
+  const b = map.getBounds();
+  const PAD = 0.008;
+  const bbox = `${(b.getSouth()-PAD).toFixed(5)},${(b.getWest()-PAD).toFixed(5)},${(b.getNorth()+PAD).toFixed(5)},${(b.getEast()+PAD).toFixed(5)}`;
+  const query = `[out:json][timeout:30][bbox:${bbox}];(way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|service|footway|path|sidewalk|steps|pedestrian|cycleway|living_street)$"];);out geom;`;
+  try {
+    const resp = await fetch(`${OVERPASS_URL}?data=${encodeURIComponent(query)}`);
+    const osm  = await resp.json();
+    osmRoadsGeoJSON = osmtogeojson(osm);
+    buildRoadGraph(osmRoadsGeoJSON);
+    osmRoadsLoaded = true;
+    renderOSMRoadLayer();
+    updateStatus();
+  } catch(e) {
+    console.warn('OSM roads failed:', e);
+    updateStatus('Roads: Overpass unavailable');
+  }
+}
+
+async function loadOSMBuildings() {
+  updateStatus('Buildings: querying OSM...');
+  const b = map.getBounds();
+  const bbox = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
+  const query = `[out:json][timeout:25][bbox:${bbox}];(way["building"];);out geom;`;
+  try {
+    const resp = await fetch(`${OVERPASS_URL}?data=${encodeURIComponent(query)}`);
+    const osm  = await resp.json();
+    osmBuildingsGeoJSON = osmtogeojson(osm);
+    extractAttractors(osmBuildingsGeoJSON);
+    renderBuildingLayer(osmBuildingsGeoJSON);
+    updateStatus();
+  } catch(e) {
+    console.warn('OSM buildings failed:', e);
+    updateStatus('Buildings: Overpass unavailable');
+  }
+}
+
+// -- Parking from OSM ---------------------------------------------------------
+async function loadOSMParking() {
+  updateStatus('Parking: querying Overpass…');
+  const b = map.getBounds();
+  const bbox = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
+  const query = `[out:json][timeout:25][bbox:${bbox}];(way["amenity"="parking"];);out geom;`;
+  try {
+    const resp = await fetch(`${OVERPASS_URL}?data=${encodeURIComponent(query)}`);
+    osmParkingGeoJSON = osmtogeojson(await resp.json());
+    // Keep legacy alias so other code that references parkingGeoJSON still works
+    parkingGeoJSON = osmParkingGeoJSON;
+    renderParkingLayer();
+    extractParkingNodes_new();
+    buildImpervGrid();
+    document.getElementById('parkingCount').textContent = parkingNodeIds.length + parkingNodes.length;
+    updateStatus();
+  } catch(e) {
+    console.warn('Parking failed:', e);
+    estimateParkingNearBuildings();
+    updateStatus('Parking: using heuristic estimate');
+  }
+}
+
+// Extract parking node IDs snapped to car-accessible road nodes (for DWELL destinations)
+function extractParkingNodes_new() {
+  if (!roadGraph || !roadGraph.nodes.length) return;
+  parkingNodeIds = [];
+  const gj = osmParkingGeoJSON;
+  if (!gj) return;
+  const {nodes} = roadGraph;
+  const MAX_SNAP = 100;
+
+  for (const f of gj.features) {
+    if (!f.geometry) continue;
+    const collectCentroid = (coords) => {
+      if (!coords || coords.length < 3) return;
+      let sumLon=0, sumLat=0;
+      for (const [lon,lat] of coords) { sumLon+=lon; sumLat+=lat; }
+      const cLon = sumLon/coords.length, cLat = sumLat/coords.length;
+      const {px, py} = latLonToPixel(cLat, cLon);
+      // Snap to nearest node in carAdj (vehicle-accessible)
+      let bestD=Infinity, bestId=-1;
+      for (const idStr of Object.keys(carAdj)) {
+        const n = nodes[+idStr];
+        if (!n) continue;
+        const d = Math.hypot(n.x-px, n.y-py);
+        if (d<bestD) { bestD=d; bestId=+idStr; }
+      }
+      if (bestId>=0 && bestD<=MAX_SNAP) parkingNodeIds.push(bestId);
+    };
+    const t = f.geometry.type;
+    if (t==='Polygon') f.geometry.coordinates.forEach(r=>collectCentroid(r));
+    if (t==='MultiPolygon') f.geometry.coordinates.forEach(p=>p.forEach(r=>collectCentroid(r)));
+  }
+  // Deduplicate
+  parkingNodeIds = [...new Set(parkingNodeIds)];
+
+  // Also populate legacy parkingNodes array for canvas rendering
+  parkingNodes = parkingNodeIds.map(id => {
+    const n = roadGraph.nodes[id];
+    return n ? { nodeId:id, lat:n.lat, lon:n.lon, px:n.x, py:n.y } : null;
+  }).filter(Boolean);
+}
+
+function estimateParkingNearBuildings() {
+  if (!roadGraph || !attractors.length) return;
+  parkingNodes = [];
+  parkingNodeIds = [];
+  const {nodes} = roadGraph;
+  for (const a of attractors) {
+    const n = nodes[a.nodeId];
+    if (!n) continue;
+    const nbrs = roadGraph.adj[a.nodeId] || [];
+    for (const {toId} of nbrs) {
+      const eKey = `${Math.min(a.nodeId,toId)}-${Math.max(a.nodeId,toId)}`;
+      if (roadGraph.edgeVehicle.get(eKey)) {
+        const to = nodes[toId];
+        if (to) {
+          parkingNodes.push({ nodeId:toId, lat:to.lat, lon:to.lon, px:to.x, py:to.y });
+          parkingNodeIds.push(toId);
+        }
+      }
+    }
+  }
+  const seen = new Set();
+  parkingNodes = parkingNodes.filter(p => {
+    if (seen.has(p.nodeId)) return false;
+    seen.add(p.nodeId); return true;
+  });
+  parkingNodeIds = [...new Set(parkingNodeIds)];
+  document.getElementById('parkingCount').textContent = parkingNodeIds.length;
+}
+
+function renderParkingLayer() {
+  const gj = osmParkingGeoJSON || parkingGeoJSON;
+  if (!gj) return;
+  try {
+    if (map.getSource('osm-parking')) { map.getSource('osm-parking').setData(gj); return; }
+    map.addSource('osm-parking', { type:'geojson', data: gj });
+    // Insert before hillshade layer if it exists, otherwise append
+    const beforeLayer = map.getLayer('hillshade') ? 'hillshade' : undefined;
+    map.addLayer({
+      id:'osm-parking-fill', type:'fill', source:'osm-parking',
+      paint:{'fill-color':'#d8d0c0','fill-opacity':0.65}
+    }, beforeLayer);
+  } catch(e) { console.warn('renderParkingLayer failed:', e); }
+}
+
+// -- Stormwater outfalls: OSM drain nodes with road-intersection fallback -----
+async function loadOSMDrains() {
+  const b = map.getBounds();
+  const bbox = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
+  const query = `[out:json][timeout:20][bbox:${bbox}];(node["man_made"="drain"];node["man_made"="manhole"];node["man_made"="catch_basin"];);out;`;
+  try {
+    const gj = osmtogeojson(await (await fetch(`${OVERPASS_URL}?data=${encodeURIComponent(query)}`)).json());
+    outfalls = [];
+    outfallCells = [];
+    for (const f of gj.features) {
+      if (!f.geometry || f.geometry.type !== 'Point') continue;
+      const [lon, lat] = f.geometry.coordinates;
+      const {px,py} = latLonToPixel(lat, lon);
+      const c = Math.floor(px/CELL), r = Math.floor(py/CELL);
+      if (c>=0 && c<COLS && r>=0 && r<ROWS) {
+        const cellIdx = r*COLS+c;
+        outfalls.push({ px, py, lat, lon, cellIdx });
+        outfallCells.push(cellIdx);
+      }
+    }
+    if (outfallCells.length < 5 && roadGraph) supplementOutfallsFromRoads();
+    outfallCells = [...new Set(outfallCells)];
+    document.getElementById('outfallCount').textContent = outfalls.length;
+    buildOutfallGradient();
+    buildOutfallDist();
+    updateStatus();
+  } catch(e) {
+    console.warn('OSM drains failed:', e);
+    if (roadGraph) supplementOutfallsFromRoads();
+  }
+}
+
+function supplementOutfallsFromRoads() {
+  const {nodes, adj} = roadGraph;
+  for (const n of nodes) {
+    if ((adj[n.id]||[]).length >= 3) {
+      const c = Math.floor(n.x/CELL), r = Math.floor(n.y/CELL);
+      if (c>=0 && c<COLS && r>=0 && r<ROWS) {
+        const cellIdx = r*COLS+c;
+        outfallCells.push(cellIdx);
+        outfalls.push({ px: n.x, py: n.y, lat: n.lat, lon: n.lon, cellIdx });
+      }
+    }
+  }
+  outfallCells = [...new Set(outfallCells)];
+  document.getElementById('outfallCount').textContent = outfalls.length;
+  buildOutfallGradient();
+  buildOutfallDist();
+}
+
+function buildOutfallGradient() {
+  outfallGradX.fill(0); outfallGradY.fill(0);
+  if (!outfallCells.length) return;
+  for (let i = 0; i < N; i++) {
+    const r = Math.floor(i / COLS), c = i % COLS;
+    let bestD = Infinity, bestDx = 0, bestDy = 0;
+    for (const oi of outfallCells) {
+      const or2 = Math.floor(oi / COLS), oc = oi % COLS;
+      const dx = oc - c, dy = or2 - r;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d > 0 && d < 16 && d < bestD) { bestD = d; bestDx = dx / d; bestDy = dy / d; }
+    }
+    if (bestD < 16) {
+      const str = (1 - bestD / 16) * 0.35;
+      outfallGradX[i] = bestDx * str;
+      outfallGradY[i] = bestDy * str;
+    }
+  }
+}
+
+// BFS from all outfall cells simultaneously to build per-cell distance lookup
+function buildOutfallDist() {
+  outfallDist.fill(9999);
+  if (!outfallCells.length) return;
+  const queue = [];
+  for (const i of outfallCells) {
+    outfallDist[i] = 0;
+    queue.push(i);
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const i = queue[head++];
+    const d = outfallDist[i];
+    const r = Math.floor(i / COLS), c = i % COLS;
+    const neighbors = [];
+    if (r > 0)        neighbors.push(i - COLS);
+    if (r < ROWS - 1) neighbors.push(i + COLS);
+    if (c > 0)        neighbors.push(i - 1);
+    if (c < COLS - 1) neighbors.push(i + 1);
+    for (const ni of neighbors) {
+      if (outfallDist[ni] > d + 1) {
+        outfallDist[ni] = d + 1;
+        queue.push(ni);
+      }
+    }
+  }
+}
+
+// Keep alias so scheduleRebuild call still works
+async function loadOutfalls() { return loadOSMDrains(); }
+
+// -- Build road graph ---------------------------------------------------------
+function buildRoadGraph(geojson) {
+  const nodeMap = new Map();
+  const nodes = [];
+  const adj = {};
+  const edgeVehicle = new Map();
+
+  function addNode(lon, lat) {
+    const key = `${lon.toFixed(5)},${lat.toFixed(5)}`;
+    if (nodeMap.has(key)) return nodeMap.get(key);
+    const {px, py} = latLonToPixel(lat, lon);
+    const id = nodes.length;
+    nodes.push({id, lat, lon, x: px, y: py});
+    nodeMap.set(key, id);
+    adj[id] = [];
+    return id;
+  }
+
+  for (const f of geojson.features) {
+    const g = f.geometry;
+    if (!g) continue;
+    const hw = (f.properties || {}).highway || '';
+    const isVehicle = VEHICLE_HIGHWAY_TYPES.has(hw);
+
+    const processChain = (coords) => {
+      for (let i=0; i<coords.length; i++) {
+        const [lon, lat] = coords[i];
+        const id = addNode(lon, lat);
+        if (i > 0) {
+          const [pLon, pLat] = coords[i-1];
+          const prevKey = `${pLon.toFixed(5)},${pLat.toFixed(5)}`;
+          const prevId = nodeMap.get(prevKey);
+          if (prevId !== undefined && prevId !== id) {
+            adj[id].push({toId: prevId});
+            adj[prevId].push({toId: id});
+            const eKey = `${Math.min(id,prevId)}-${Math.max(id,prevId)}`;
+            if (isVehicle) edgeVehicle.set(eKey, true);
+            else if (!edgeVehicle.has(eKey)) edgeVehicle.set(eKey, false);
+          }
+        }
+      }
+    };
+
+    if (g.type === 'LineString') processChain(g.coordinates);
+    else if (g.type === 'MultiLineString') for (const chain of g.coordinates) processChain(chain);
+  }
+
+  // Build vehicle-only adjacency for car spawning
+  const carAdjLocal = {};
+  for (const [eKey, isVeh] of edgeVehicle) {
+    if (!isVeh) continue;
+    const [aStr, bStr] = eKey.split('-');
+    const a = +aStr, b = +bStr;
+    if (!carAdjLocal[a]) carAdjLocal[a] = [];
+    if (!carAdjLocal[b]) carAdjLocal[b] = [];
+    carAdjLocal[a].push({toId: b});
+    carAdjLocal[b].push({toId: a});
+  }
+  carAdj = carAdjLocal;
+
+  roadGraph = {nodes, adj, edgeVehicle};
+
+  // Snap entry gates to nearest road nodes
+  entryGateNodes = ENTRY_GATES_GEO.map(g => {
+    const {px, py} = latLonToPixel(g.lat, g.lon);
+    let bestD = Infinity, bestId = 0;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x - px, n.y - py);
+      if (d < bestD) { bestD = d; bestId = n.id; }
+    }
+    return { id: bestId, weight: g.weight, name: g.name, car: g.car, ped: g.ped };
+  });
+
+  // Cache original gate weights for rush-hour modulation
+  _originalGateWeights.clear();
+  for (const g of entryGateNodes) _originalGateWeights.set(g.id, g.weight);
+
+  // Build road attractors from high-degree intersections + entry gates
+  buildRoadAttractors();
+}
+
+function renderOSMRoadLayer() {
+  if (!osmRoadsGeoJSON) return;
+  try {
+    if (map.getSource('osm-roads')) { map.getSource('osm-roads').setData(osmRoadsGeoJSON); return; }
+    map.addSource('osm-roads', { type:'geojson', data: osmRoadsGeoJSON });
+    const PED_TYPES = ['footway','path','sidewalk','steps','pedestrian','cycleway'];
+    map.addLayer({
+      id:'osm-roads-ped', type:'line', source:'osm-roads',
+      filter:['in', 'highway', ...PED_TYPES],
+      paint:{'line-color':'#8B6914','line-width':1,'line-opacity':0.45,'line-dasharray':[3,4]}
+    });
+    map.addLayer({
+      id:'osm-roads-veh', type:'line', source:'osm-roads',
+      filter:['!in', 'highway', ...PED_TYPES],
+      paint:{'line-color':'#555','line-width':1.5,'line-opacity':0.4}
+    });
+  } catch(e) { console.warn('renderOSMRoadLayer failed:', e); }
+}
+
+function renderBuildingLayer(gj) {
+  try {
+    if (map.getSource('osm-buildings')) { map.getSource('osm-buildings').setData(gj); return; }
+    map.addSource('osm-buildings', { type:'geojson', data: gj });
+    map.addLayer({
+      id:'osm-buildings-fill', type:'fill', source:'osm-buildings',
+      paint:{'fill-color':'#888','fill-opacity':0.12,'fill-outline-color':'#666'}
+    });
+  } catch(e) { console.warn('renderBuildingLayer failed:', e); }
+}
+
+// -- Extract building attractors ----------------------------------------------
+const ATTRACTOR_WEIGHTS = {
+  'college':1.0, 'university':3.5,
+  'commercial':2.0, 'retail':2.0, 'office':2.0,
+  'industrial':1.5, 'warehouse':1.5,
+  'parking':0.3, 'garages':0.3,
+};
+
+function extractAttractors(gj) {
+  if (!roadGraph || !roadGraph.nodes.length) return;
+  attractors = [];
+  const {nodes} = roadGraph;
+  const MAX_SNAP = 120;
+
+  for (const f of gj.features) {
+    if (!f.geometry) continue;
+    const props = f.properties || {};
+    const bType = props.building || '';
+    if (bType === 'no') continue;
+
+    let weight = 1.0;
+    const lType = bType.toLowerCase();
+    if (ATTRACTOR_WEIGHTS[lType] !== undefined) weight = ATTRACTOR_WEIGHTS[lType];
+    const amenity = (props.amenity || '').toLowerCase();
+    if (amenity === 'college' || amenity === 'university') weight = 3.5;
+
+    const name = props.name || props['addr:housename'] || '';
+
+    const collectCentroid = (coords) => {
+      if (!coords || coords.length < 3) return;
+      let sumLon = 0, sumLat = 0;
+      for (const [lon, lat] of coords) { sumLon += lon; sumLat += lat; }
+      const cLon = sumLon / coords.length;
+      const cLat = sumLat / coords.length;
+      const {px, py} = latLonToPixel(cLat, cLon);
+
+      let bestD = Infinity, bestId = -1;
+      for (const n of nodes) {
+        const d = Math.hypot(n.x - px, n.y - py);
+        if (d < bestD) { bestD = d; bestId = n.id; }
+      }
+      if (bestId >= 0 && bestD <= MAX_SNAP) {
+        attractors.push({ nodeId: bestId, lat: cLat, lon: cLon, px, py, weight, name, type: lType, visitCount: 0 });
+      }
+    };
+
+    const t = f.geometry.type;
+    if (t === 'Polygon')      f.geometry.coordinates.forEach(r => collectCentroid(r));
+    if (t === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(r => collectCentroid(r)));
+  }
+
+  const byNode = new Map();
+  for (const a of attractors) {
+    const existing = byNode.get(a.nodeId);
+    if (!existing || a.weight > existing.weight) byNode.set(a.nodeId, a);
+  }
+  attractors = [...byNode.values()];
+  // Snapshot original weights for path dependence reset
+  originalAttractorWeights.length = 0;
+  attractors.forEach(a => { originalAttractorWeights.push(a.weight); a.visitCount = 0; });
+  document.getElementById('attractorCount').textContent = attractors.length;
+}
+
+// -- Road graph utilities -----------------------------------------------------
+function nearestNode(px, py) {
+  if (!roadGraph || !roadGraph.nodes.length) return null;
+  let bestD = Infinity, bestId = 0;
+  for (const n of roadGraph.nodes) {
+    const d = Math.hypot(n.x - px, n.y - py);
+    if (d < bestD) { bestD = d; bestId = n.id; }
+  }
+  return bestId;
+}
+
+// Find nearest vehicle-road node
+function nearestVehicleNode(px, py) {
+  if (!roadGraph || !roadGraph.nodes.length) return 0;
+  const {nodes, adj, edgeVehicle} = roadGraph;
+  let bestD = Infinity, bestId = 0;
+  for (const n of nodes) {
+    // Check if this node has at least one vehicle edge
+    const nbrs = adj[n.id] || [];
+    let hasVeh = false;
+    for (const {toId} of nbrs) {
+      const eKey = `${Math.min(n.id,toId)}-${Math.max(n.id,toId)}`;
+      if (edgeVehicle.get(eKey)) { hasVeh = true; break; }
+    }
+    if (!hasVeh) continue;
+    const d = Math.hypot(n.x - px, n.y - py);
+    if (d < bestD) { bestD = d; bestId = n.id; }
+  }
+  return bestId;
+}
+
+function nodeDist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+function pickGate(agentType) {
+  const eligible = entryGateNodes.filter(g => agentType === 'car' ? g.car : g.ped);
+  if (!eligible.length) return entryGateNodes.length ? entryGateNodes[0].id : 0;
+  const totalW = eligible.reduce((s,g) => s + getGateWeight(g), 0);
+  let r = Math.random() * totalW, cum = 0;
+  for (const g of eligible) {
+    cum += getGateWeight(g);
+    if (r <= cum) return g.id;
+  }
+  return eligible[eligible.length-1].id;
+}
+
+function pickAttractor() {
+  const active = getActiveAttractors();
+  if (!active.length) return null;
+  const pullSl = +document.getElementById('pull').value / 100;
+
+  if (attractorZones.length > 0) {
+    // Zone mode: pull% = direct probability of routing to a zone attractor
+    const inZone = a => attractorZones.some(z => pointInPolygon(a.lat, a.lon, z.poly));
+    const zoneSet  = active.filter(inZone);
+    const buildSet = active.filter(a => !inZone(a));
+
+    const pickFrom = set => {
+      if (!set.length) return active[active.length-1].nodeId;
+      const totalW = set.reduce((s,a) => s + effectiveWeight(a), 0);
+      let r = Math.random() * totalW, cum = 0;
+      for (const a of set) { cum += effectiveWeight(a); if (r <= cum) return a.nodeId; }
+      return set[set.length-1].nodeId;
+    };
+
+    return (zoneSet.length > 0 && Math.random() < pullSl) ? pickFrom(zoneSet) : pickFrom(buildSet);
+  }
+
+  // No zones: original behavior — pull% = probability of weighted attractor vs random road node
+  if (Math.random() > pullSl && roadGraph) {
+    return roadGraph.nodes[Math.floor(Math.random() * roadGraph.nodes.length)].id;
+  }
+  const totalW = active.reduce((s,a) => s + effectiveWeight(a), 0);
+  let r = Math.random() * totalW, cum = 0;
+  for (const a of active) {
+    cum += effectiveWeight(a);
+    if (r <= cum) return a.nodeId;
+  }
+  return active[active.length-1].nodeId;
+}
+
+// Pick a parking node (for car destinations)
+function pickParkingNode() {
+  if (!parkingNodes.length) return pickAttractor();
+  if (Math.random() < 0.3) return pickAttractor(); // 30% go to building, 70% to parking
+  return parkingNodes[Math.floor(Math.random() * parkingNodes.length)].nodeId;
+}
+
+// -- Pedestrian spawn helpers -------------------------------------------------
+
+// Returns an array of road node IDs where cars are currently dwelling (parked)
+function getParkedCarNodes() {
+  const parkedNodes = [];
+  for (const c of cars) {
+    if (c.state === STATE_DWELL && c.nodeId != null) parkedNodes.push(c.nodeId);
+  }
+  return parkedNodes;
+}
+
+// Returns node IDs of transit entry gates that are pedestrian-accessible
+function getTransitNodes() {
+  return entryGateNodes.filter(g => g.ped).map(g => g.id);
+}
+
+// Pick a spawn node for a new pedestrian:
+//   60% near a parked car, 40% at a transit station.
+//   Falls back to transit (or random node) if no parked cars exist yet.
+function pickPedSpawnNode() {
+  const parkedNodes  = getParkedCarNodes();
+  const transitNodes = getTransitNodes();
+  if (parkedNodes.length === 0 || Math.random() < 0.40) {
+    if (!transitNodes.length && roadGraph) return Math.floor(Math.random() * roadGraph.nodes.length);
+    if (!transitNodes.length) return null;
+    return transitNodes[Math.floor(Math.random() * transitNodes.length)];
+  }
+  // Pick a random parked-car node, then find nearest road node within 60px
+  const carNodeId = parkedNodes[Math.floor(Math.random() * parkedNodes.length)];
+  const carNode   = roadGraph ? roadGraph.nodes[carNodeId] : null;
+  if (!carNode || !roadGraph) return carNodeId;
+  let bestD = Infinity, bestId = carNodeId;
+  for (const n of roadGraph.nodes) {
+    if (!roadGraph.adj[n.id] || !roadGraph.adj[n.id].length) continue;
+    const d = Math.hypot(n.x - carNode.x, n.y - carNode.y);
+    if (d < bestD && d < 60) { bestD = d; bestId = n.id; }
+  }
+  return bestId;
+}
+
+// -- A* pathfinding -----------------------------------------------------------
+// Returns extra pathfinding cost for a road node in flood mode (pedestrians only).
+// Flooded cells are expensive; low-elevation cells are mildly penalised.
+function floodNodeCost(nodeId) {
+  if (!roadGraph) return 0;
+  const n = roadGraph.nodes[nodeId];
+  if (!n) return 0;
+  const col = Math.max(0, Math.min(COLS - 1, Math.floor(n.x / CELL)));
+  const row = Math.max(0, Math.min(ROWS - 1, Math.floor(n.y / CELL)));
+  const idx = row * COLS + col;
+  const depth = waterDepth[idx] || 0;
+  const elev  = fTopo_meters[idx] || 0;
+  const floodPenalty = depth > 0.01 ? depth * 400 : 0;
+  const elevPenalty  = Math.max(0, 4 - elev) * 15;   // prefer cells above 4 m
+  return floodPenalty + elevPenalty;
+}
+
+function astar(startId, goalId, vehicleOnly) {
+  if (!roadGraph) return [startId];
+  if (startId === goalId) return [startId];
+  const {nodes, adj, edgeVehicle} = roadGraph;
+  if (!nodes[goalId] || !nodes[startId]) return [startId];
+
+  const goalNode = nodes[goalId];
+  const open = new Set([startId]);
+  const cameFrom = new Map();
+  const gScore = new Map([[startId, 0]]);
+  const fScore = new Map([[startId, nodeDist(nodes[startId], goalNode)]]);
+
+  let iterations = 0;
+  const MAX_ITER = 5000;
+
+  while (open.size > 0 && iterations < MAX_ITER) {
+    iterations++;
+    let current = -1, bestF = Infinity;
+    for (const id of open) {
+      const f = fScore.get(id) ?? Infinity;
+      if (f < bestF) { bestF = f; current = id; }
+    }
+    if (current === -1) break;
+    if (current === goalId) {
+      const path = [];
+      let c = current;
+      while (c !== undefined) { path.unshift(c); c = cameFrom.get(c); }
+      return path;
+    }
+    open.delete(current);
+    for (const {toId} of (adj[current] || [])) {
+      if (vehicleOnly) {
+        const eKey = `${Math.min(current,toId)}-${Math.max(current,toId)}`;
+        if (!edgeVehicle.get(eKey)) continue;
+      }
+      if (vehicleOnly && simMode === 'FLOOD') {
+        const toNode = nodes[toId];
+        if (toNode) {
+          const tc = Math.max(0, Math.min(COLS-1, Math.floor(toNode.x / CELL)));
+          const tr = Math.max(0, Math.min(ROWS-1, Math.floor(toNode.y / CELL)));
+          if (floodMask[tr*COLS+tc]) continue;
+        }
+      }
+      const terrainCost = (!vehicleOnly && simMode === 'FLOOD') ? floodNodeCost(toId) : 0;
+      const g = (gScore.get(current) || 0) + nodeDist(nodes[current], nodes[toId]) + terrainCost;
+      if (g < (gScore.get(toId) ?? Infinity)) {
+        cameFrom.set(toId, current);
+        gScore.set(toId, g);
+        fScore.set(toId, g + nodeDist(nodes[toId], goalNode));
+        open.add(toId);
+      }
+    }
+  }
+  return [startId];
+}
+
+// -- Time of day --------------------------------------------------------------
+function getTimePeriod(h) {
+  if (h >= 6  && h < 12) return 'morning';
+  if (h >= 12 && h < 18) return 'afternoon';
+  return 'night';
+}
+
+// -- Rush hour detection ------------------------------------------------------
+function isRushHour(h) {
+  return (h >= 7 && h < 9) || (h >= 16 && h < 18);
+}
+
+// -- Road attractors (intersections + entry gates) ----------------------------
+let roadAttractors = [];  // [{nodeId, lat, lon, px, py, weight, name, type:'road'}]
+
+function buildRoadAttractors() {
+  roadAttractors = [];
+  if (!roadGraph || !roadGraph.nodes.length) return;
+  const {nodes, adj} = roadGraph;
+
+  // Collect high-degree nodes (degree >= 3, i.e. intersections)
+  for (const n of nodes) {
+    const degree = (adj[n.id] || []).length;
+    if (degree >= 3) {
+      roadAttractors.push({
+        nodeId: n.id, lat: n.lat, lon: n.lon,
+        px: n.x, py: n.y,
+        weight: 1.0, name: 'Intersection', type: 'road'
+      });
+    }
+  }
+
+  // Add entry gate nodes as road attractors (retain their existing weights)
+  for (const g of entryGateNodes) {
+    const n = nodes[g.id];
+    if (!n) continue;
+    roadAttractors.push({
+      nodeId: g.id, lat: n.lat, lon: n.lon,
+      px: n.x, py: n.y,
+      weight: g.weight * 5.0,  // boost gates relative to intersections
+      name: g.name, type: 'road'
+    });
+  }
+}
+
+// -- Active attractor selection based on time of day --------------------------
+function getActiveAttractors() {
+  const h = (simMinutes / 60) % 24;
+  return isRushHour(h) ? roadAttractors : attractors;
+}
+
+// -- Entry gate weight modulation during rush hours ---------------------------
+// Returns the effective weight for an entry gate, boosted 2x during rush hours
+const _originalGateWeights = new Map();  // populated once in buildRoadGraph
+
+function getGateWeight(gate) {
+  const h = (simMinutes / 60) % 24;
+  const base = _originalGateWeights.get(gate.id) ?? gate.weight;
+  return isRushHour(h) ? base * 2.0 : base;
+}
+
+// =============================================================================
+// -- AGENTS -------------------------------------------------------------------
+// =============================================================================
+
+const PED_SPEED  = 1.0;
+const CAR_SPEED  = 3.0;
+const CAR_W = 11, CAR_H = 5;
+const CAR_MIN_SPACING = 18; // px minimum distance between cars on same edge
+
+let replanBudget = 0;
+const REPLAN_PER_TICK = 80;
+
+// Vehicle-only adjacency map (populated by buildRoadGraph)
+let carAdj = {};
+
+// -- Feature 2b: Car edge-progress map for same-edge minimum spacing ----------
+function buildCarEdgeMap() {
+  const carEdgeMap = new Map(); // key: "fromId-toId" -> [edgeProgress values sorted]
+  for (const c of cars) {
+    if (c.state === STATE_DWELL || !c.pathNodes || c.pathNodes.length < 2) continue;
+    const fromId = c.pathNodes[c.pathEdgeIdx];
+    const toId   = c.pathNodes[Math.min(c.pathEdgeIdx + 1, c.pathNodes.length - 1)];
+    const key = fromId + '-' + toId;
+    if (!carEdgeMap.has(key)) carEdgeMap.set(key, []);
+    carEdgeMap.get(key).push(c.edgeProgress);
+  }
+  // Sort each edge's progress list ascending
+  for (const [, arr] of carEdgeMap) arr.sort((a, b) => a - b);
+  return carEdgeMap;
+}
+
+// -- Feature 2a: spawn a car on a random vehicle road edge --------------------
+function spawnCarOnRoad() {
+  if (!roadGraph || !roadGraph.nodes.length) return null;
+  const carNodeIds = Object.keys(carAdj).filter(id => carAdj[+id] && carAdj[+id].length > 0).map(Number);
+  if (!carNodeIds.length) return null;
+  const fromId = carNodeIds[Math.floor(Math.random() * carNodeIds.length)];
+  const nbrs   = carAdj[fromId];
+  if (!nbrs || !nbrs.length) return null;
+  const toId   = nbrs[Math.floor(Math.random() * nbrs.length)].toId;
+  const fromN  = roadGraph.nodes[fromId];
+  const toN    = roadGraph.nodes[toId];
+  if (!fromN || !toN) return null;
+  const t  = Math.random();
+  const x  = fromN.x + (toN.x - fromN.x) * t;
+  const y  = fromN.y + (toN.y - fromN.y) * t;
+  const edgeLen = Math.hypot(toN.x - fromN.x, toN.y - fromN.y);
+  return { nodeId: fromId, pathNodes: [fromId, toId], pathEdgeIdx: 0, edgeProgress: t * edgeLen, x, y };
+}
+
+// -- Task 3: Pedestrian spawn from parked cars + transit stations only --------
+function spawnAgents() {
+  if (!roadGraph || !roadGraph.nodes.length) return;
+
+  const pedTarget = +document.getElementById('pedCount').value;
+  const carTarget = +document.getElementById('carCount').value;
+  const {nodes} = roadGraph;
+
+  // Spawn cars distributed across vehicle road edges (Feature 2a)
+  cars = [];
+  for (let i = 0; i < carTarget; i++) {
+    const onRoad = spawnCarOnRoad();
+    if (onRoad) {
+      const fn = roadGraph.nodes[onRoad.pathNodes[0]];
+      const tn = roadGraph.nodes[onRoad.pathNodes[1]];
+      const heading = fn && tn ? Math.atan2(tn.y - fn.y, tn.x - fn.x) : 0;
+      cars.push({
+        x: onRoad.x, y: onRoad.y,
+        nodeId: onRoad.nodeId,
+        pathNodes: onRoad.pathNodes,
+        pathEdgeIdx: onRoad.pathEdgeIdx,
+        edgeProgress: onRoad.edgeProgress,
+        state: STATE_ARRIVING,
+        targetNodeId: null,
+        dwellTimer: 0,
+        heading,
+        trail: [],
+        active: true,
+      });
+    } else {
+      // Fallback: use nearest vehicle node to a car gate
+      const gateId = pickGate('car');
+      const gNode = nodes[gateId];
+      let startId = gateId;
+      if (gNode) startId = nearestVehicleNode(gNode.x, gNode.y);
+      const node = nodes[startId] || nodes[0];
+      cars.push({
+        x: node.x, y: node.y,
+        nodeId: node.id,
+        pathNodes: [], pathEdgeIdx: 0, edgeProgress: 0,
+        state: STATE_ARRIVING,
+        targetNodeId: null,
+        dwellTimer: 0,
+        heading: 0,
+        trail: [],
+        active: true,
+      });
+    }
+  }
+
+  // Spawn pedestrians from parked cars (60%) and transit stations (40%)
+  // using pickPedSpawnNode() — falls back to transit if no cars are parked yet
+  pedestrians = [];
+  for (let i = 0; i < pedTarget; i++) {
+    const nodeId = pickPedSpawnNode();
+    const node = (nodeId != null ? nodes[nodeId] : null) || nodes[0];
+    if (!node) continue;
+    pedestrians.push({
+      x: node.x, y: node.y,
+      nodeId: node.id,
+      pathNodes: [], pathEdgeIdx: 0, edgeProgress: 0,
+      state: STATE_ARRIVING,
+      targetNodeId: null,
+      dwellTimer: 0,
+      heading: 0,
+      trail: [],
+      active: true,
+      spawnedFromCar: false,
+    });
+  }
+}
+
+// Trickle-spawn one pedestrian using pickPedSpawnNode() (called during step)
+function spawnPedsFromParkedCars() {
+  if (!roadGraph || !roadGraph.nodes.length) return;
+  const {nodes} = roadGraph;
+  const pedTarget = +document.getElementById('pedCount').value;
+  if (pedestrians.length >= pedTarget * 1.2) return; // cap
+
+  const nodeId = pickPedSpawnNode();
+  if (nodeId == null) return;
+  const node = nodes[nodeId];
+  if (!node) return;
+
+  pedestrians.push({
+    x: node.x, y: node.y,
+    nodeId: node.id,
+    pathNodes: [], pathEdgeIdx: 0, edgeProgress: 0,
+    state: STATE_ARRIVING,
+    targetNodeId: null,
+    dwellTimer: 0,
+    heading: 0,
+    trail: [],
+    active: true,
+    spawnedFromCar: getParkedCarNodes().includes(nodeId),
+  });
+}
+
+function planAgentPath(ag, vehicleOnly) {
+  if (!roadGraph || ag.nodeId == null) return;
+  let destId;
+  if (ag.state === STATE_ARRIVING) {
+    if (vehicleOnly) {
+      // Cars: 60% of the time head to a parking node (DWELL destination)
+      if (parkingNodeIds.length > 0 && Math.random() < 0.60) {
+        destId = parkingNodeIds[Math.floor(Math.random() * parkingNodeIds.length)];
+      } else {
+        destId = pickParkingNode();
+      }
+    } else {
+      destId = pickAttractor();
+    }
+  } else if (ag.state === STATE_DEPARTING) {
+    destId = pickGate(vehicleOnly ? 'car' : 'ped');
+  } else {
+    return;
+  }
+  if (destId == null) return;
+  ag.targetNodeId = destId;
+  ag.pathNodes = astar(ag.nodeId, destId, vehicleOnly);
+  ag.pathEdgeIdx = 0;
+  ag.edgeProgress = 0;
+}
+
+function preplanAgents() {
+  for (const ag of pedestrians) {
+    if (ag.state !== STATE_DWELL && ag.pathNodes.length === 0) planAgentPath(ag, false);
+  }
+  for (const ag of cars) {
+    if (ag.state !== STATE_DWELL && ag.pathNodes.length === 0) planAgentPath(ag, true);
+  }
+}
+
+function stepAgent(ag, speed, vehicleOnly, dt, carEdgeMap) {
+  const dwellTime = +document.getElementById('dwell').value;
+
+  if (ag.state === STATE_DWELL) {
+    ag.dwellTimer -= dt;
+    if (ag.dwellTimer <= 0) {
+      ag.state = STATE_DEPARTING;
+      if (replanBudget > 0) { planAgentPath(ag, vehicleOnly); replanBudget--; }
+    }
+    return;
+  }
+
+  let effectiveSpeed = speed;
+
+  // Feature 2b: Car minimum spacing — stop if a car is ahead on the same edge
+  if (vehicleOnly && carEdgeMap && ag.pathNodes && ag.pathNodes.length >= 2) {
+    const eidxFrom = ag.pathNodes[ag.pathEdgeIdx];
+    const eidxTo   = ag.pathNodes[Math.min(ag.pathEdgeIdx + 1, ag.pathNodes.length - 1)];
+    const edgeKey = eidxFrom + '-' + eidxTo;
+    const edgeProgresses = carEdgeMap.get(edgeKey) || [];
+    const myProg = ag.edgeProgress;
+    const ahead = edgeProgresses.find(p => p > myProg && p - myProg < CAR_MIN_SPACING);
+    if (ahead !== undefined) return; // blocked — skip this car's movement this tick
+  }
+
+  if (ag.pathNodes.length < 2) {
+    if (replanBudget > 0) { planAgentPath(ag, vehicleOnly); replanBudget--; }
+    if (ag.pathNodes.length < 2) {
+      const nbrs = roadGraph.adj[ag.nodeId] || [];
+      if (nbrs.length > 0) {
+        let candidates = nbrs;
+        if (vehicleOnly) {
+          candidates = nbrs.filter(({toId}) => {
+            const eKey = `${Math.min(ag.nodeId,toId)}-${Math.max(ag.nodeId,toId)}`;
+            return roadGraph.edgeVehicle.get(eKey);
+          });
+          if (!candidates.length) candidates = nbrs;
+        }
+        const pick = candidates[Math.floor(Math.random() * candidates.length)].toId;
+        ag.pathNodes = [ag.nodeId, pick];
+        ag.pathEdgeIdx = 0; ag.edgeProgress = 0;
+      } else return;
+    }
+  }
+
+  const {nodes} = roadGraph;
+  const fromId = ag.pathNodes[ag.pathEdgeIdx] ?? ag.pathNodes[0];
+  const toId   = ag.pathNodes[Math.min(ag.pathEdgeIdx + 1, ag.pathNodes.length - 1)];
+  const fromNode = nodes[fromId];
+  const toNode   = nodes[toId];
+  if (!fromNode || !toNode) return;
+
+  // Flood avoidance: check destination (next) node's cell
+  if (simMode === 'FLOOD') {
+    const nxtN = toNode;
+    const nxtCellIdx = Math.floor(nxtN.y / CELL) * COLS + Math.floor(nxtN.x / CELL);
+    const nxtFlooded = floodMask[nxtCellIdx] === 1 && waterDepth[nxtCellIdx] > 0;
+
+    if (vehicleOnly && nxtFlooded && waterDepth[nxtCellIdx] > 0.05) {
+      // Car blocked by flood — replan on next tick
+      ag.pathNodes = [];
+      return;
+    }
+    if (!vehicleOnly && nxtFlooded) {
+      if (waterDepth[nxtCellIdx] > 0.15) {
+        // Deep flood ahead — force replan around it
+        ag.pathNodes = [];
+        return;
+      }
+      // Shallow flood — slow down
+      effectiveSpeed *= 0.55;
+    }
+  }
+
+  const edgeLen = Math.max(0.1, nodeDist(fromNode, toNode));
+
+  if (edgeLen > 0.5) {
+    ag.heading = Math.atan2(toNode.y - fromNode.y, toNode.x - fromNode.x);
+  }
+
+  ag.edgeProgress += effectiveSpeed * dt;
+
+  if (ag.edgeProgress >= edgeLen) {
+    ag.edgeProgress -= edgeLen;
+    ag.pathEdgeIdx++;
+    ag.nodeId = toId;
+    ag.x = toNode.x; ag.y = toNode.y;
+
+    if (ag.pathEdgeIdx >= ag.pathNodes.length - 1) {
+      ag.pathNodes = [];
+      ag.pathEdgeIdx = 0;
+
+      if (ag.state === STATE_ARRIVING) {
+        ag.state = STATE_DWELL;
+        ag.dwellTimer = dwellTime * (0.5 + Math.random());
+        // Path dependence: credit the nearest attractor with this visit
+        if (!vehicleOnly && attractors.length > 0) {
+          let nearestA = null, nearestD = Infinity;
+          for (const a of attractors) {
+            const d = Math.hypot(a.px - ag.x, a.py - ag.y);
+            if (d < nearestD) { nearestD = d; nearestA = a; }
+          }
+          if (nearestA && nearestD < 40) nearestA.visitCount = (nearestA.visitCount || 0) + 1;
+        }
+      } else if (ag.state === STATE_DEPARTING) {
+        const gateId = pickGate(vehicleOnly ? 'car' : 'ped');
+        let startId = gateId;
+        if (vehicleOnly) {
+          const gNode = nodes[gateId];
+          if (gNode) startId = nearestVehicleNode(gNode.x, gNode.y);
+        }
+        const gNode = nodes[startId] || nodes[0];
+        ag.x = gNode.x; ag.y = gNode.y;
+        ag.nodeId = gNode.id;
+        ag.state = STATE_ARRIVING;
+        ag.trail = [];
+        if (replanBudget > 0) { planAgentPath(ag, vehicleOnly); replanBudget--; }
+      }
+    }
+  } else {
+    const t = ag.edgeProgress / edgeLen;
+    ag.x = fromNode.x + (toNode.x - fromNode.x) * t;
+    ag.y = fromNode.y + (toNode.y - fromNode.y) * t;
+  }
+
+  if (ag.state !== STATE_DWELL) {
+    ag.trail.push({ x: ag.x, y: ag.y });
+    if (ag.trail.length > TRAIL_LEN) ag.trail.shift();
+  }
+}
+
+function stepAllAgents(dt) {
+  replanBudget = REPLAN_PER_TICK;
+
+  // Build per-edge progress map for car spacing check (Feature 2b)
+  const carEdgeMap = buildCarEdgeMap();
+
+  for (const ag of pedestrians) stepAgent(ag, PED_SPEED, false, dt, null);
+  for (const ag of cars)        stepAgent(ag, CAR_SPEED, true, dt, carEdgeMap);
+
+  // Paint pedestrian positions onto heatmap accumulation canvas
+  if (tog('lBuildings') && simMode !== 'FLOOD') {
+    heatCtx.fillStyle = 'rgba(255,200,60,0.012)';
+    for (const ag of pedestrians) {
+      heatCtx.beginPath();
+      heatCtx.arc(ag.x, ag.y, 2, 0, Math.PI * 2);
+      heatCtx.fill();
+    }
+  }
+}
+
+// =============================================================================
+// -- VIEW (RENDER) ------------------------------------------------------------
+// =============================================================================
+
+function tog(id) { return document.getElementById(id).checked; }
+
+const PED_COLORS = {
+  [STATE_ARRIVING]:  'rgba(255,220,0,0.95)',
+  [STATE_DWELL]:     'rgba(255,220,0,0.95)',
+  [STATE_DEPARTING]: 'rgba(255,220,0,0.95)',
+};
+const CAR_COLORS = {
+  [STATE_ARRIVING]:  'rgba(80,180,255,0.90)',
+  [STATE_DWELL]:     'rgba(180,180,180,0.80)',
+  [STATE_DEPARTING]: 'rgba(255,120,60,0.90)',
+};
+
+function renderFloodCells() {
+  ctx.save();
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const i = r * COLS + c;
+      const w = waterDepth[i];
+      if (w < 0.01) continue;
+      // depth-mapped blue: shallow = pale, deep = saturated
+      const t = Math.min(1, w / 1.5);
+      const alpha = 0.25 + t * 0.55;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = `rgba(20, 80, 200, 1)`;
+      ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
+    }
+  }
+  ctx.restore();
+}
+
+function renderFloodGL() {
+  if (!glReady || !gl) return;
+  let maxW = 0.0001;
+  for (let i = 0; i < N; i++) if (waterDepth[i] > maxW) maxW = waterDepth[i];
+  if (maxW < 0.0002) { gl.clear(gl.COLOR_BUFFER_BIT); return; }
+  // Pack water depth into uint8 texture — normalize against fixed 2.0m reference
+  // so the texture value [0,1] maps directly to depth / 2m (no shader re-division needed)
+  for (let i = 0; i < N; i++) {
+    glWaterPixels[i] = Math.round(Math.min(255, waterDepth[i] / 2.0 * 255));
+  }
+  gl.bindTexture(gl.TEXTURE_2D, glTexture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, COLS, ROWS, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, glWaterPixels);
+  gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(glProgram);
+  const posLoc = gl.getAttribLocation(glProgram, 'a_pos');
+  gl.bindBuffer(gl.ARRAY_BUFFER, glPosBuffer);
+  gl.enableVertexAttribArray(posLoc);
+  gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform1i(gl.getUniformLocation(glProgram, 'u_water'), 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+}
+
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // -- Flood overlay via WebGL (Phase 2) --
+  if (tog('lWater') && simMode === 'FLOOD') {
+    // Phase 1 opt: early exit when no water present
+    let maxWater = 0;
+    for (let i = 0; i < N; i++) if (waterDepth[i] > maxWater) maxWater = waterDepth[i];
+    const showFloodOverlay = maxWater > 0.0001;
+    if (showFloodOverlay) {
+      renderFloodCells();
+    } else if (glReady && gl) {
+      gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  } else if (glReady && gl) {
+    // Hide GL overlay when not in flood mode
+    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  // -- Cell grid --
+  if (tog('lGrid')) {
+    ctx.save();
+    ctx.strokeStyle='rgba(0,0,0,0.07)'; ctx.lineWidth=0.5;
+    ctx.beginPath();
+    for (let c=0; c<=COLS; c++) { ctx.moveTo(c*CELL,0); ctx.lineTo(c*CELL,H); }
+    for (let r=0; r<=ROWS; r++) { ctx.moveTo(0,r*CELL); ctx.lineTo(W,r*CELL); }
+    ctx.stroke();
+    ctx.font = '8px monospace';
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillText(COLS+'×'+ROWS+' · 4m/cell', W-100, H-5);
+    ctx.restore();
+  }
+
+  // -- Road graph --
+  if (tog('lRoad') && roadGraph) {
+    ctx.save();
+    ctx.strokeStyle = darkMode ? 'rgba(255,255,255,0.50)' : 'rgba(90,60,30,0.40)';
+    ctx.lineWidth = 1.0;
+    const {nodes, adj} = roadGraph;
+    ctx.beginPath();
+    for (const [id, neighbors] of Object.entries(adj)) {
+      const from = nodes[+id];
+      if (!from) continue;
+      for (const {toId} of neighbors) {
+        if (toId > +id) {
+          const to = nodes[toId];
+          if (to) { ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); }
+        }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // -- Parking spots --
+  if (tog('lParking') && parkingNodes.length > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(140,100,200,0.35)';
+    for (const p of parkingNodes) {
+      ctx.beginPath(); ctx.arc(p.px, p.py, 4, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // -- Path-dependence heatmap (accumulated ped positions) --
+  if (tog('lBuildings')) {
+    ctx.drawImage(heatCanvas, 0, 0);
+  }
+
+  // -- Building attractor labels --
+  if (tog('lBuildings') && attractors.length > 0) {
+    ctx.save();
+    ctx.font = '7.5px Segoe UI'; ctx.textAlign = 'center';
+    for (const a of attractors) {
+      if (!a.name) continue;
+      const label = a.name.length > 18 ? a.name.slice(0,16) + '..' : a.name;
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      const tw = ctx.measureText(label).width;
+      ctx.fillRect(a.px - tw/2 - 2, a.py - 8, tw + 4, 10);
+      ctx.fillStyle = 'rgba(0,0,0,0.70)';
+      ctx.fillText(label, a.px, a.py);
+    }
+    ctx.restore();
+  }
+
+  // -- Entry gate markers --
+  if (roadGraph && entryGateNodes.length > 0) {
+    ctx.save();
+    ctx.font = 'bold 7px Segoe UI'; ctx.textAlign = 'center';
+    for (const g of entryGateNodes) {
+      const n = roadGraph.nodes[g.id];
+      if (!n) continue;
+      ctx.beginPath(); ctx.arc(n.x, n.y, 5, 0, Math.PI*2);
+      ctx.fillStyle = g.car ? '#48a' : '#f60'; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.80)';
+      const tw = ctx.measureText(g.name).width;
+      ctx.fillRect(n.x - tw/2 - 2, n.y - 14, tw + 4, 9);
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillText(g.name, n.x, n.y - 7);
+    }
+    ctx.restore();
+  }
+
+  // -- Outfalls (render before particles so particles appear on top) --
+  if (tog('lOutfalls') && simMode !== 'FLOOD' && outfalls.length > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    for (const o of outfalls) {
+      ctx.beginPath(); ctx.arc(o.px, o.py, 1.8, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (tog('lOutfalls') && simMode === 'FLOOD' && outfallCells.length > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.70)';
+    for (const idx of outfallCells) {
+      const c = idx%COLS, r = Math.floor(idx/COLS);
+      const sx = c*CELL+CELL/2, sy = r*CELL+CELL/2;
+      ctx.beginPath(); ctx.arc(sx, sy, 1.8, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // -- Pedestrian trails + dots --
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const ag of pedestrians) {
+    const color = PED_COLORS[ag.state] || 'rgba(255,220,0,0.95)';
+    const rgb = color.match(/\d+,\d+,\d+/)?.[0] || '255,220,0';
+    // Suppress trails in flood mode to keep flood overlay readable
+    const showTrail = simMode !== 'FLOOD' && !(ag.state === STATE_DWELL && ag.trail.length < 2);
+    if (showTrail && ag.trail.length > 1) {
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i < ag.trail.length; i++) {
+        const alpha = (i / ag.trail.length) * 0.50;
+        ctx.strokeStyle = `rgba(${rgb},${alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(ag.trail[i-1].x, ag.trail[i-1].y);
+        ctx.lineTo(ag.trail[i].x, ag.trail[i].y);
+        ctx.stroke();
+      }
+    }
+    ctx.beginPath(); ctx.arc(ag.x, ag.y, 2.8, 0, Math.PI*2);
+    ctx.fillStyle = color; ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 0.6; ctx.stroke();
+  }
+  ctx.restore();
+
+  // -- Car dots (hidden in flood mode) --
+  if (simMode !== 'FLOOD') {
+  ctx.save();
+  ctx.fillStyle = '#000000';
+  for (const ag of cars) {
+    ctx.beginPath();
+    ctx.arc(ag.x, ag.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  } // end simMode !== FLOOD (cars)
+
+  // -- Attractor zone overlays (Task 4.8) --
+  if (attractorZones.length > 0) {
+    ctx.save();
+    attractorZones.forEach(z => {
+      if (z.poly.length < 3) return;
+      const m = z.multiplier;
+      const color = m < 1.5 ? '100,120,180' : m < 3.0 ? '200,150,40' : '220,80,30';
+      ctx.beginPath();
+      z.poly.forEach(([la,lo], i) => {
+        const pt = map.project([lo, la]);
+        i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${color},0.25)`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${color},0.7)`;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // Label at centroid
+      const cx2 = z.poly.reduce((s,[la]) => s+la, 0) / z.poly.length;
+      const cy2 = z.poly.reduce((s,[,lo]) => s+lo, 0) / z.poly.length;
+      const cp = map.project([cy2, cx2]);
+      ctx.fillStyle = '#333';
+      ctx.font = '9px monospace';
+      ctx.fillText(z.name, cp.x - 10, cp.y);
+    });
+    ctx.restore();
+  }
+
+  // -- In-progress draw polygon --
+  if (drawLatLon.length > 0) {
+    ctx.save();
+    ctx.beginPath();
+    drawLatLon.forEach(([la,lo], i) => {
+      const pt = map.project([lo, la]);
+      i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.strokeStyle = 'rgba(50,50,200,0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 2]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Draw vertices
+    drawLatLon.forEach(([la,lo]) => {
+      const pt = map.project([lo, la]);
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(50,50,200,0.9)'; ctx.fill();
+    });
+    ctx.restore();
+  }
+
+
+  // Mode indicator
+  if (simMode === 'FLOOD') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(26,95,160,0.85)'; ctx.fillRect(W-85, 5, 80, 18);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 9px Segoe UI'; ctx.textAlign = 'center';
+    ctx.fillText('FLOOD MODE', W-45, 16);
+    ctx.restore();
+  }
+
+  // Bottom-right status
+  ctx.save(); ctx.font = '8.5px Segoe UI'; ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  const elevStr = terrariumLoaded ? 'Elev ok' : 'Elev ?';
+  const roadsStr = osmRoadsLoaded ? `Roads(${roadGraph?roadGraph.nodes.length:0})` : 'Roads ?';
+  ctx.fillText(`${elevStr}  ${roadsStr}  Outfalls(${outfalls.length})`, W-6, H-6);
+  ctx.restore();
+
+  // -- Stats panel --
+  let floodCount = 0;
+  for (let i=0; i<N; i++) if (floodMask[i] && waterDepth[i] > 0.01) floodCount++;
+  const activePeds = pedestrians.filter(p => p.state !== STATE_DWELL).length;
+  const activeCars = cars.filter(c => c.state !== STATE_DWELL).length;
+
+  document.getElementById('floodCells').textContent = simMode === 'FLOOD' ? floodCount : 0;
+  document.getElementById('activePeds').textContent = activePeds;
+  document.getElementById('activeCars').textContent = activeCars;
+  document.getElementById('tickDisp').textContent   = tick;
+}
+
+// =============================================================================
+// -- CONTROLLER ---------------------------------------------------------------
+// =============================================================================
+
+function updateStatus(msg) {
+  const el = document.getElementById('statusLine');
+  if (msg) { el.textContent = msg; return; }
+  const parts = [];
+  if (!terrariumLoaded) parts.push('Elevation loading...');
+  else parts.push('Elev ok');
+  if (!osmRoadsLoaded) parts.push('Roads loading...');
+  else parts.push(`Roads(${roadGraph ? roadGraph.nodes.length : 0})`);
+  parts.push(`${attractors.length} attr`);
+  parts.push(`${parkingNodes.length} park`);
+  parts.push(`${outfalls.length} outf`);
+  el.textContent = parts.join(' | ');
+}
+
+function wireSlider(id, valId, fmt) {
+  const el = document.getElementById(id), vl = document.getElementById(valId);
+  if (!el || !vl) return;
+  el.addEventListener('input', () => { vl.textContent = fmt(el.value); });
+  vl.textContent = fmt(el.value);
+}
+wireSlider('pedCount', 'pedVal',   v => v);
+wireSlider('carCount', 'carVal',   v => v);
+wireSlider('pull',     'pullVal',  v => v + '%');
+wireSlider('dwell',    'dwellVal', v => v + ' s');
+wireSlider('precip',   'precipVal', v => v + ' mm/hr');
+
+document.getElementById('basemapSel').addEventListener('change', e => setBasemap(e.target.value));
+document.getElementById('terrainSel').addEventListener('change', e => setTerrain(e.target.value));
+
+document.getElementById('btnStart').addEventListener('click', () => {
+  const wasRunning = running;
+  running = !running;
+  document.getElementById('btnStart').textContent = running ? '⏸ Pause' : '▶ Start';
+  // FIX 1: toggle pulse on mode button when paused in flood mode
+  const modeBtn = document.getElementById('btnMode');
+  if (simMode === 'FLOOD' && !running) {
+    modeBtn.classList.add('flood-paused');
+    console.warn('Flood mode active — press Play to simulate');
+  } else {
+    modeBtn.classList.remove('flood-paused');
+  }
+  // Reset path dependence visit counts when starting (zones/weights are preserved)
+  if (running && !wasRunning) {
+    attractors.forEach(a => { a.visitCount = 0; });
+    if (typeof heatCtx !== 'undefined') heatCtx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
+  }
+});
+document.getElementById('btnReset').addEventListener('click', () => {
+  waterDepth.fill(0); floodMask.fill(0);
+  // Remove synthetic attractors before restoring weight snapshots
+  clearZoneSynthetics();
+  attractorZones.length = 0;
+  // Path dependence reset
+  if (originalAttractorWeights.length === attractors.length) {
+    attractors.forEach((a, j) => { a.weight = originalAttractorWeights[j]; a.visitCount = 0; });
+  }
+  heatCtx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
+  zoneWeightGrid.fill(1.0);
+  if (typeof updateZoneList === 'function') updateZoneList();
+  tick = 0; simMinutes = 7 * 60;
+  simSpeed = 1.0; timeScrubEl.value = '1'; timeScrubLabelEl.textContent = '1×';
+  spawnAgents(); preplanAgents(); render();
+});
+document.getElementById('season').addEventListener('change', () => {
+  if (!running) { spawnAgents(); preplanAgents(); }
+});
+
+// Mode toggle
+document.getElementById('btnMode').addEventListener('click', () => {
+  const btn = document.getElementById('btnMode');
+  const surgeWrap = document.getElementById('surgeWrap');
+  if (simMode === 'EVERYDAY') {
+    simMode = 'FLOOD';
+    btn.textContent = 'FLOOD';
+    btn.classList.add('flood-active');
+    surgeWrap.classList.add('visible');
+    // Set default precip so flood is visible immediately
+    const precipEl = document.getElementById('precip');
+    if (+precipEl.value === 0) { precipEl.value = 40; document.getElementById('precipVal').textContent = '40 mm/hr'; }
+    // FIX 1: pulse the button when switching to FLOOD while paused
+    if (!running) {
+      btn.classList.add('flood-paused');
+      console.warn('Flood mode active — press Play to simulate');
+    }
+  } else {
+    simMode = 'EVERYDAY';
+    btn.textContent = 'EVERYDAY';
+    btn.classList.remove('flood-active');
+    btn.classList.remove('flood-paused');
+    surgeWrap.classList.remove('visible');
+    floodMask.fill(0); waterDepth.fill(0);
+    // Remove synthetic attractors before restoring weight snapshots
+    clearZoneSynthetics();
+    attractorZones.length = 0;
+    // Path dependence reset on mode switch back to EVERYDAY
+    if (originalAttractorWeights.length === attractors.length) {
+      attractors.forEach((a, j) => { a.weight = originalAttractorWeights[j]; a.visitCount = 0; });
+    }
+    heatCtx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
+    zoneWeightGrid.fill(1.0);
+    if (typeof updateZoneList === 'function') updateZoneList();
+  }
+});
+
+// Respawn when sliders change (debounced to avoid reset glitch)
+let spawnDebounceTimer = null;
+function debouncedRespawn() {
+  clearTimeout(spawnDebounceTimer);
+  spawnDebounceTimer = setTimeout(() => { if (!running) { spawnAgents(); preplanAgents(); } }, 400);
+}
+document.getElementById('pedCount').addEventListener('input', debouncedRespawn);
+document.getElementById('carCount').addEventListener('input', debouncedRespawn);
+
+// -- Task 1: Zoom/pan rebuild ------------------------------------------------
+let rebuildTimer = null;
+function scheduleRebuild() {
+  if (!initialLoadComplete) return;
+  clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(async () => {
+    waterDepth.fill(0); floodMask.fill(0);
+    buildStaticFields();
+
+    // Resize canvas to match map container
+    const mapEl = document.getElementById('map');
+    canvas.width = mapEl.clientWidth || W;
+    canvas.height = mapEl.clientHeight || H;
+    glCanvas.width = canvas.width;
+    glCanvas.height = canvas.height;
+    heatCanvas.width = canvas.width;
+    heatCanvas.height = canvas.height;
+
+    // Re-project cached tiles to new viewport; fetch any new tiles needed
+    await loadTerrariumElevation();
+
+    // Re-project road graph node pixel positions from cached GeoJSON
+    if (osmRoadsGeoJSON) {
+      buildRoadGraph(osmRoadsGeoJSON);
+      renderOSMRoadLayer();
+    } else {
+      await loadOSMRoads();
+    }
+
+    // Re-snap building attractors to new pixel positions
+    if (osmBuildingsGeoJSON) {
+      extractAttractors(osmBuildingsGeoJSON);
+      renderBuildingLayer(osmBuildingsGeoJSON);
+    } else {
+      await loadOSMBuildings();
+    }
+
+    // Reload parking and drains for new viewport
+    await Promise.all([
+      loadOSMParking(),
+      loadOSMDrains(),
+    ]);
+
+    // Rebuild derived data
+    if (osmBuildingsGeoJSON && terrariumLoaded) applyBuildingHeightsToDSM();
+    buildImpervGrid();
+
+    if (running && pedestrians.length > 0) {
+      // Reproject existing agents to new pixel coordinates instead of full respawn
+      for (const ag of [...pedestrians, ...cars]) {
+        const n = roadGraph && roadGraph.nodes[ag.nodeId];
+        if (n) { ag.x = n.x; ag.y = n.y; }
+        ag.pathNodes = []; ag.pathEdgeIdx = 0; ag.edgeProgress = 0;
+      }
+      preplanAgents();
+    } else {
+      spawnAgents();
+      preplanAgents();
+    }
+    updateStatus();
+  }, 400);
+}
+
+map.on('moveend', scheduleRebuild);
+map.on('zoomend', scheduleRebuild);
+
+// -- Fix 5: Impermeability TIFF loader ---------------------------------------
+document.getElementById('impervTiff').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  updateStatus('Impermeability: parsing TIFF…');
+  try {
+    const tiff = await GeoTIFF.fromArrayBuffer(await file.arrayBuffer());
+    const image = await tiff.getImage();
+    const bbox4 = image.getBoundingBox();
+    const data = await image.readRasters({ interleave: true });
+    const iw = image.getWidth(), ih = image.getHeight();
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const {lat, lon} = pixelToLatLon(c*CELL+CELL/2, r*CELL+CELL/2);
+      const tx = Math.floor((lon-bbox4[0])/(bbox4[2]-bbox4[0])*iw);
+      const ty = Math.floor((bbox4[3]-lat)/(bbox4[3]-bbox4[1])*ih);
+      if (tx<0||tx>=iw||ty<0||ty>=ih) continue;
+      fImperv[r*COLS+c] = Math.max(0.02, Math.min(0.98, data[ty*iw+tx]/255));
+    }
+    updateStatus('Impermeability TIFF loaded ✓');
+  } catch(err) { updateStatus('Impermeability: TIFF parse failed'); }
+});
+
+
+// -- Task 3: Time scrub slider ------------------------------------------------
+const timeScrubEl = document.getElementById('timeScrub');
+const timeScrubLabelEl = document.getElementById('timeScrubLabel');
+timeScrubEl.addEventListener('input', () => {
+  simSpeed = +timeScrubEl.value;
+  timeScrubLabelEl.textContent = simSpeed.toFixed(2).replace(/\.?0+$/,'') + '×';
+});
+
+// -- Task 4.5: Draw zone mode -------------------------------------------------
+document.getElementById('btnDrawZone').addEventListener('click', () => {
+  drawModeActive = !drawModeActive;
+  document.getElementById('btnDrawZone').textContent = drawModeActive ? 'Cancel Draw' : 'Draw Zone';
+  map.getCanvas().style.cursor = drawModeActive ? 'crosshair' : '';
+  drawPixels = []; drawLatLon = [];
+});
+
+map.on('click', e => {
+  if (!drawModeActive) return;
+  drawPixels.push([e.point.x, e.point.y]);
+  drawLatLon.push([e.lngLat.lat, e.lngLat.lng]);
+});
+
+map.on('dblclick', e => {
+  if (!drawModeActive || drawLatLon.length < 3) return;
+  e.preventDefault();
+  showZonePanel(drawLatLon.slice());
+  drawModeActive = false;
+  map.getCanvas().style.cursor = '';
+  document.getElementById('btnDrawZone').textContent = 'Draw Zone';
+});
+
+// -- Task 4.6: Zone panel -----------------------------------------------------
+function showZonePanel(poly) {
+  pendingPoly = poly;
+  document.getElementById('zonePanel').style.display = 'block';
+}
+
+document.getElementById('btnZoneApply').addEventListener('click', () => {
+  if (!pendingPoly) return;
+  const mult = 15.0;
+  const name = document.getElementById('zoneLabel').value || 'Zone ' + (attractorZones.length + 1);
+  const h = (simMinutes / 60) % 24;
+  const regime = isRushHour(h) ? 'road' : 'building';
+
+  // If no existing attractor centroids fall inside the polygon, inject a synthetic one
+  // at the polygon centroid snapped to the nearest road node. This makes zones over
+  // parks, plazas, or open space work without requiring building coverage.
+  const inPoly = a => pointInPolygon(a.lat, a.lon, pendingPoly);
+  const hasHits = attractors.some(inPoly) || roadAttractors.some(inPoly);
+  let synth = null;
+  if (!hasHits && roadGraph && roadGraph.nodes.length) {
+    const centLat = pendingPoly.reduce((s,p) => s+p[0], 0) / pendingPoly.length;
+    const centLon = pendingPoly.reduce((s,p) => s+p[1], 0) / pendingPoly.length;
+    const nearest = roadGraph.nodes.reduce((best, n) =>
+      Math.hypot(n.lat - centLat, n.lon - centLon) < Math.hypot(best.lat - centLat, best.lon - centLon) ? n : best
+    );
+    synth = { nodeId: nearest.id, lat: centLat, lon: centLon,
+              px: nearest.x, py: nearest.y,
+              weight: 1.0, name, type: 'zone', visitCount: 0 };
+    attractors.push(synth);
+    originalAttractorWeights.push(1.0);  // keep snapshot in sync
+    roadAttractors.push(Object.assign({}, synth));
+  }
+
+  applyZoneWeights(pendingPoly, mult);
+  attractorZones.push({ id: Date.now(), name, multiplier: mult, poly: pendingPoly, regime, synth });
+  document.getElementById('zonePanel').style.display = 'none';
+  drawLatLon = []; drawPixels = [];
+  updateZoneList();
+});
+
+document.getElementById('btnZoneCancel').addEventListener('click', () => {
+  pendingPoly = null;
+  drawLatLon = []; drawPixels = [];
+  document.getElementById('zonePanel').style.display = 'none';
+});
+
+// -- Task 4.7: Zone list management -------------------------------------------
+function updateZoneList() {
+  const el = document.getElementById('zoneList');
+  if (!el) return;
+  el.innerHTML = attractorZones.map((z,i) =>
+    `<div style="display:flex;gap:4px;align-items:center;">
+      <span style="flex:1">${z.name}</span>
+      <span>${z.multiplier.toFixed(1)}x</span>
+      <span style="color:#888">[${z.regime}]</span>
+      <button onclick="deleteZone(${i})" style="font-size:9px;padding:0 3px;cursor:pointer;">x</button>
+    </div>`
+  ).join('');
+}
+
+window.deleteZone = function(i) {
+  const zz = attractorZones[i];
+  // Remove this zone's synthetic attractor (if any) before restoring weights
+  if (zz.synth) {
+    const idx = attractors.indexOf(zz.synth);
+    if (idx !== -1) { attractors.splice(idx, 1); originalAttractorWeights.splice(idx, 1); }
+  }
+  attractorZones.splice(i, 1);
+  // Restore original weights for both attractor sets, then re-apply remaining zones
+  if (originalAttractorWeights.length === attractors.length) {
+    attractors.forEach((a,j) => { a.weight = originalAttractorWeights[j]; a.visitCount = 0; });
+  }
+  buildRoadAttractors(); // rebuilds road attractors at original weights
+  reinjectZoneSynthetics(); // re-add synthetics for remaining zones before applyZoneWeights
+  zoneWeightGrid.fill(1.0);
+  attractorZones.forEach(zz => applyZoneWeights(zz.poly, zz.multiplier));
+  updateZoneList();
+};
+
+document.getElementById('btnClearZones').addEventListener('click', () => {
+  clearZoneSynthetics();
+  attractorZones.length = 0;
+  if (originalAttractorWeights.length === attractors.length) {
+    attractors.forEach((a,j) => { a.weight = originalAttractorWeights[j]; a.visitCount = 0; });
+  }
+  buildRoadAttractors();
+  zoneWeightGrid.fill(1.0);
+  updateZoneList();
+});
+
+document.getElementById('btnExportZones').addEventListener('click', () => {
+  const fc = { type: 'FeatureCollection', features: attractorZones.map(z => ({
+    type: 'Feature',
+    properties: { name: z.name, multiplier: z.multiplier, regime: z.regime },
+    geometry: { type: 'Polygon', coordinates: [z.poly.map(([la,lo]) => [lo, la])] }
+  }))};
+  const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'attractor-zones.geojson'; a.click();
+});
+
+// -- Main loop ----------------------------------------------------------------
+const DT = 1.0, SIM_MIN_PER_TICK = 0.12;
+
+function step() {
+  if (!running) return;
+
+  // Flood step (Eulerian + Lagrangian)
+  if (simMode === 'FLOOD') {
+    stepFlood();
+  } else {
+  }
+
+  stepAllAgents(DT);
+
+  // Trickle-spawn peds from parked cars (every 10 ticks, if under ped count target)
+  if (tick % 10 === 0 && roadGraph && roadGraph.nodes.length > 0) {
+    const targetPeds = +document.getElementById('pedCount').value;
+    const activePeds = pedestrians.filter(h => h.state !== STATE_DWELL).length;
+    if (activePeds < targetPeds * 0.9) {
+      const nodeId = pickPedSpawnNode();
+      if (nodeId != null) {
+        const n = roadGraph.nodes[nodeId];
+        if (n) {
+          const ag = {
+            x: n.x, y: n.y,
+            nodeId: n.id,
+            pathNodes: [], pathEdgeIdx: 0, edgeProgress: 0,
+            state: STATE_ARRIVING,
+            targetNodeId: null,
+            dwellTimer: 0,
+            heading: 0,
+            trail: [],
+            active: true,
+            spawnedFromCar: getParkedCarNodes().includes(nodeId),
+          };
+          planAgentPath(ag, false);
+          pedestrians.push(ag);
+        }
+      }
+    }
+  }
+
+  simMinutes += SIM_MIN_PER_TICK * simSpeed;
+  if (simMinutes >= 24 * 60) simMinutes -= 24 * 60;
+  tick++;
+}
+
+// Phase 1 opt: decouple simulation rate (~20Hz) from render rate (display Hz)
+const SIM_INTERVAL_MS = 50; // 20Hz simulation
+let lastSimTime = 0;
+
+function loop(timestamp) {
+  if (timestamp - lastSimTime >= SIM_INTERVAL_MS) {
+    step();
+    lastSimTime = timestamp;
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+// -- Init ---------------------------------------------------------------------
+map.on('load', () => {
+  // Remove all label/symbol layers from base map tiles
+  const styleLayers = map.getStyle().layers || [];
+  for (const layer of styleLayers) {
+    if (layer.type === 'symbol') {
+      try { map.removeLayer(layer.id); } catch(e) {}
+    }
+  }
+
+  buildStaticFields();
+  updateStatus('Initialising...');
+  requestAnimationFrame(loop);
+
+  // Boston GIS building footprints
+  map.addSource('boston-bldg', {
+    type: 'geojson',
+    data: 'https://bostonopendata-boston.opendata.arcgis.com/datasets/boston::boston-buildings-with-roof-breaks.geojson'
+  });
+  try {
+    map.addLayer({
+      id: 'boston-bldg-fill', type: 'fill', source: 'boston-bldg',
+      paint: { 'fill-color': '#555555', 'fill-opacity': 0.4 }
+    }, 'road-label');
+  } catch(e) {
+    map.addLayer({
+      id: 'boston-bldg-fill', type: 'fill', source: 'boston-bldg',
+      paint: { 'fill-color': '#555555', 'fill-opacity': 0.4 }
+    });
+  }
+  document.getElementById('lBostonGIS').addEventListener('change', e => {
+    const vis = e.target.checked ? 'visible' : 'none';
+    if (map.getLayer('osm-buildings-fill')) map.setLayoutProperty('osm-buildings-fill', 'visibility', vis);
+  });
+
+  Promise.all([
+    loadTerrariumElevation(),
+    loadOSMRoads(),
+    loadOSMBuildings(),
+    loadOSMParking(),
+    loadOSMDrains(),
+  ]).then(() => {
+    // Apply DSM: add building heights on top of terrain
+    if (osmBuildingsGeoJSON && terrariumLoaded) applyBuildingHeightsToDSM();
+    // Build impermeability grid from OSM layers
+    buildImpervGrid();
+
+    spawnAgents();
+    preplanAgents();
+    initialLoadComplete = true;
+    updateStatus();
+  });
+});
+document.getElementById('btnHelp').addEventListener('click', () => {
+  document.getElementById('helpModal').style.display = 'flex';
+});
+document.getElementById('btnHelpClose').addEventListener('click', () => {
+  document.getElementById('helpModal').style.display = 'none';
+});
+document.getElementById('helpModal').addEventListener('click', e => {
+  if (e.target.id === 'helpModal') document.getElementById('helpModal').style.display = 'none';
+});
+
+// -- Fullscreen ---------------------------------------------------------------
+function resizeCanvases() {
+  const mapEl = document.getElementById('map');
+  canvas.width    = mapEl.clientWidth  || W;
+  canvas.height   = mapEl.clientHeight || H;
+  glCanvas.width  = canvas.width;
+  glCanvas.height = canvas.height;
+  heatCanvas.width  = canvas.width;
+  heatCanvas.height = canvas.height;
+}
+
+let fsActive = false;
+
+function enterFS() {
+  if (fsActive) return;
+  fsActive = true;
+  document.getElementById('map').classList.add('fs-mode');
+  document.getElementById('bFull').textContent = '⛶ Exit Full';
+  requestAnimationFrame(() => { map.resize(); resizeCanvases(); });
+  document.getElementById('map').requestFullscreen().catch(() => {});
+}
+
+function exitFS() {
+  if (!fsActive) return;
+  fsActive = false;
+  document.getElementById('map').classList.remove('fs-mode');
+  document.getElementById('bFull').textContent = '⛶ Fullscreen';
+  requestAnimationFrame(() => { map.resize(); resizeCanvases(); });
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+document.getElementById('bFull').addEventListener('click', () => { fsActive ? exitFS() : enterFS(); });
+document.getElementById('fsExit').addEventListener('click', exitFS);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && fsActive) exitFS(); });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fsActive) exitFS(); });
+
+</script>
+
+<div id="helpModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2000;align-items:center;justify-content:center;">
+  <div style="background:#0a0a0a;color:#aaa;max-width:460px;padding:22px 24px;border-radius:0;border:1px solid #333;font-family:'Courier New',monospace;font-size:11px;line-height:1.65;position:relative;max-height:80vh;overflow-y:auto;">
+    <button id="btnHelpClose" style="position:absolute;top:8px;right:10px;background:none;border:none;font-size:18px;cursor:pointer;line-height:1;color:#666;">×</button>
+    <h3 style="margin:0 0 10px;font-size:11px;letter-spacing:0.2em;color:#fff;text-transform:uppercase;">HOOD PARK / BHCC SIMULATION</h3>
+    <p style="margin:0 0 8px;"><strong>What it shows:</strong> Agent-based movement model of pedestrians and cars in Charlestown's Hood Park and BHCC zone. Particles navigate an OSM road graph toward building attractors weighted by type and time of day.</p>
+    <p style="margin:0 0 8px;"><strong>EVERYDAY mode:</strong> Agents spawn at Sullivan Square (Orange Line), Community College station, and Rutherford Ave / I-93. Buildings pull agents by type — university/college strongest. During rush hours (7–9 AM, 4–6 PM), road intersections become the attractors.</p>
+    <p style="margin:0 0 8px;"><strong>FLOOD mode:</strong> 4m/cell Eulerian grid simulates precipitation and storm surge routed by terrain slope and surface impermeability. Water flows toward stormwater outfalls. <em>Press Play before switching to Flood.</em></p>
+    <p style="margin:0 0 8px;"><strong>Time scrub:</strong> Drag the speed slider (×) to accelerate simulation time. Rush-hour windows shift agent destinations to road throughput nodes.</p>
+    <p style="margin:0 0 8px;"><strong>Draw Zone:</strong> Click "Draw Zone," click vertices on the map, double-click to close. Set a weight multiplier (0.5–5×) to amplify attractor strength in that area.</p>
+    <p style="margin:0 0 8px;"><strong>Path Dependence:</strong> The glow on building attractors accumulates as pedestrians visit — busier destinations glow brighter. Resets on each refresh. Dwell time is a countdown timer at the agent's destination node; it is not spatially bounded to drawn attractor zones.</p>
+    <p style="margin:0;"><strong>Layers:</strong> Toggle Path Dependence (OSM building attractors), Boston GIS buildings, outfalls, flood grid, and roads independently.</p>
+  </div>
+</div>
+
+</body>
+</html>
